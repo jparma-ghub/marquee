@@ -120,6 +120,8 @@ fun Poster(item: Item, wide: Boolean = false, onFocus: () -> Unit = {}, onClick:
                     Modifier.fillMaxSize(), if (wide) 480 else 240, if (wide) 270 else 360)
                 if (item.poster.isEmpty() && item.background.isEmpty())
                     Text(item.name, Modifier.align(Alignment.BottomStart).padding(10.dp), fontWeight = FontWeight.Bold, color = C.ink)
+                if (item.badge.isNotEmpty()) Text(item.badge, Modifier.align(Alignment.TopStart).padding(8.dp).background(Color(0xCC0A0A0C), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, color = C.ink)
                 if (item.progress > 0f) ProgressBar(item.progress, Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth())
             }
         }

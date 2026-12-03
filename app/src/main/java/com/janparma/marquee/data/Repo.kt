@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -131,8 +134,12 @@ object Repo {
                 else -> emptyList()
             }
         } catch (e: Exception) { emptyList() }
-        rowCache[r.id] = items
-        return items
+        // Only suggest titles that can be watched in 1080p or better right now.
+        val shown = if (r.kind in listOf("trending", "service", "tmdb_list", "catalog")) coroutineScope {
+            items.take(30).map { async { Availability.filter(addons, tmdbKey, it) } }.awaitAll().filterNotNull()
+        } else items
+        rowCache[r.id] = shown
+        return shown
     }
 
     fun needsTmdb(r: HomeRow) = r.kind in listOf("trending", "service", "tmdb_list") && tmdbKey.isEmpty()

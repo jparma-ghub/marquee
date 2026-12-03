@@ -60,6 +60,7 @@ fun DetailScreen(nav: Nav, item: Item, autoPlay: Boolean) {
     var meta by remember(item.id) { mutableStateOf<Meta?>(null) }
     var error by remember(item.id) { mutableStateOf("") }
     var season by remember(item.id) { mutableStateOf<Int?>(null) }
+    var avail by remember(item.id) { mutableStateOf<com.janparma.marquee.data.Availability.Result?>(null) }
     val scope = rememberCoroutineScope()
     val playFocus = remember { FocusRequester() }
 
@@ -74,7 +75,12 @@ fun DetailScreen(nav: Nav, item: Item, autoPlay: Boolean) {
             if (autoPlay) { nav.replaceTop(Screen.Detail(item, autoPlay = false)); nav.go(Screen.Streams(m, m.videos.find { it.id == li?.videoId })) }
         } catch (e: Exception) { error = e.message ?: "Couldn't open this title" }
     }
-    LaunchedEffect(meta) { if (meta != null) { delay(50); playFocus.safeFocus() } }
+    LaunchedEffect(meta) {
+        val mm = meta ?: return@LaunchedEffect
+        delay(50); playFocus.safeFocus()
+        if (com.janparma.marquee.data.Availability.hasStreamAddons(Repo.addons))
+            avail = try { com.janparma.marquee.data.Availability.check(Repo.addons, mm.type, mm.id) } catch (e: Exception) { null }
+    }
 
     val m = meta
     if (m == null) {
@@ -102,6 +108,11 @@ fun DetailScreen(nav: Nav, item: Item, autoPlay: Boolean) {
                 Column(Modifier.padding(start = 48.dp, top = 110.dp, end = 48.dp).widthIn(max = 760.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(m.name, fontSize = 52.sp, fontWeight = FontWeight.ExtraBold, color = C.ink, lineHeight = 54.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(listOf(m.year, m.runtime, m.genres.take(3).joinToString(", "), if (m.rating.isNotEmpty()) "IMDb ${m.rating}" else "").filter { it.isNotEmpty() }.joinToString("   "), color = C.dim, fontSize = 16.sp)
+                    avail?.let { a ->
+                        val good = a.state == com.janparma.marquee.data.Availability.State.GOOD
+                        Text(if (good) "Best available: ${com.janparma.marquee.data.Availability.label(a)}" else com.janparma.marquee.data.Availability.label(a),
+                            color = if (good) C.ok else if (a.state == com.janparma.marquee.data.Availability.State.CAM) C.bad else C.warn, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
                     Text(m.description, color = C.ink, fontSize = 17.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     if (li != null && li.positionMs > 0) ProgressBar(li.progress, Modifier.width(320.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
@@ -152,7 +163,7 @@ fun StreamsScreen(nav: Nav, meta: Meta, video: Video?, onPlay: (Stream) -> Unit)
         Addons.streams(Repo.addons, meta.type, video?.id ?: meta.id) { partial -> streams = partial }.also { streams = it }
         done = true
     }
-    val ranked = remember(streams) { streams.map { it to Codec.analyse(it) }.sortedBy { Codec.rank(it.second.level) } }
+    val ranked = remember(streams) { streams.map { it to Codec.analyse(it) }.sortedWith { a, b -> Codec.order.compare(a.second, b.second) } }
     LaunchedEffect(ranked.isNotEmpty()) { if (ranked.isNotEmpty()) { delay(50); first.safeFocus() } }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 48.dp, vertical = 40.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -163,8 +174,8 @@ fun StreamsScreen(nav: Nav, meta: Meta, video: Video?, onPlay: (Stream) -> Unit)
         }
         items(ranked.size) { i ->
             val (s, v) = ranked[i]
-            val col = when (v.level) { Codec.Level.OK, Codec.Level.CONVERT -> C.ok; Codec.Level.WARN, Codec.Level.HANDOFF -> C.warn; Codec.Level.NO -> C.bad }
-            val label = when (v.level) { Codec.Level.OK -> "Plays here"; Codec.Level.CONVERT -> "Plays here, audio converted"; Codec.Level.WARN -> "Plays with a warning"; Codec.Level.HANDOFF -> "Opens backup player"; Codec.Level.NO -> "Can't play" }
+            val col = when (v.level) { Codec.Level.OK, Codec.Level.CONVERT -> C.ok; Codec.Level.WARN, Codec.Level.HANDOFF -> C.warn; Codec.Level.CAM, Codec.Level.NO -> C.bad }
+            val label = when (v.level) { Codec.Level.OK -> "Plays here"; Codec.Level.CONVERT -> "Plays here, audio converted"; Codec.Level.WARN -> "Plays with a warning"; Codec.Level.HANDOFF -> "Opens backup player"; Codec.Level.CAM -> "Cam quality"; Codec.Level.NO -> "Can't play" }
             Tile({ onPlay(s) }, (if (i == 0) Modifier.focusRequester(first) else Modifier).widthIn(max = 1150.dp).fillMaxWidth(), scale = 1.015f, container = C.panel, focusedContainer = C.panel2) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

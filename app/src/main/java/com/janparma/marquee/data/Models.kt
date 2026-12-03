@@ -47,7 +47,10 @@ data class Item(
     val background: String = "",
     val tmdbId: Int = 0,
     val subtitle: String = "",
-    val progress: Float = 0f
+    val progress: Float = 0f,
+    val release: String = "",
+    /** Quality badge, e.g. "4K", or a warning like "Cam quality only". */
+    val badge: String = ""
 )
 
 data class Video(

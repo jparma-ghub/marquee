@@ -3,6 +3,7 @@ package com.janparma.marquee.data
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -115,7 +116,8 @@ object Tmdb {
         val media = o.str("media_type").ifEmpty { mt }
         return Item(id = "tmdb:$media:${o.optInt("id")}", type = if (media == "tv") "series" else "movie",
             name = o.str("name").ifEmpty { o.str("title") }, poster = img(o.str("poster_path"), "w342"),
-            background = img(o.str("backdrop_path"), "w1280"), tmdbId = o.optInt("id"))
+            background = img(o.str("backdrop_path"), "w1280"), tmdbId = o.optInt("id"),
+            release = o.str("release_date").ifEmpty { o.str("first_air_date") })
     }
 
     suspend fun trending(key: String) = Net.obj("$API/trending/all/week?api_key=${enc(key)}")
@@ -132,6 +134,73 @@ object Tmdb {
     suspend fun imdbId(key: String, item: Item): String {
         val media = if (item.type == "series") "tv" else "movie"
         return Net.obj("$API/$media/${item.tmdbId}/external_ids?api_key=${enc(key)}").str("imdb_id")
+    }
+}
+
+/**
+ * Before a title is suggested, your stream add-ons are asked whether a real copy exists.
+ * Only titles with a 1080p, 2K or 4K stream that isn't a cinema cam recording are shown. Results are cached for hours.
+ */
+object Availability {
+    enum class State { GOOD, CAM, LOW, NONE }
+    data class Result(val state: State, val best: Int, val at: Long = System.currentTimeMillis())
+
+    val CAM = Regex("(^|[\\s.\\-_\\[(])(cam|camrip|hdcam|ts|hdts|telesync|tc|hdtc|telecine|scr|dvdscr|screener|pdvd|predvd)(?=$|[\\s.\\-_\\])])", RegexOption.IGNORE_CASE)
+    val TIER = listOf("", "720p", "1080p", "2K", "4K")
+    fun tier(t: String): Int = when {
+        Regex("2160p|\\b4k\\b|uhd", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 4
+        Regex("1440p|\\b2k\\b", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 3
+        Regex("1080p|\\bfhd\\b", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 2
+        Regex("720p", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 1
+        else -> 0
+    }
+    fun text(s: Stream) = listOf(s.name, s.title, s.filename).joinToString(" ")
+    fun label(r: Result) = when (r.state) { State.GOOD -> TIER[r.best]; State.CAM -> "Cam quality only"; State.LOW -> "Only low quality so far"; State.NONE -> "Not available yet" }
+
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Result>()
+    private val imdbCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val gate = kotlinx.coroutines.sync.Semaphore(6)
+
+    fun hasStreamAddons(addons: List<Addon>) = addons.any { a ->
+        val res = a.manifest.optJSONArray("resources") ?: return@any false
+        (0 until res.length()).any { i -> val r = res.get(i); (if (r is JSONObject) r.str("name") else r.toString()) == "stream" }
+    }
+
+    suspend fun check(addons: List<Addon>, type: String, id: String): Result {
+        cache[id]?.let { if (System.currentTimeMillis() - it.at < (if (it.state == State.GOOD) 12 else 4) * 3_600_000L) return it }
+        return gate.withPermit {
+            val vid = if (type == "series") "$id:1:1" else id
+            var best = 0; var cam = false; var any = false
+            coroutineScope {
+                addons.filter { Addons.supports(it, "stream", type, vid) }.map { a ->
+                    async {
+                        withTimeoutOrNull(9000) {
+                            try { Net.obj("${a.base}/stream/$type/${enc(vid)}.json").optJSONArray("streams")?.objects() } catch (e: Exception) { null }
+                        } ?: emptyList()
+                    }
+                }.awaitAll().flatten()
+            }.forEach { s ->
+                if (s.str("url").isEmpty()) return@forEach
+                any = true
+                val t = listOf(s.str("name"), s.str("title"), s.str("description"), s.optJSONObject("behaviorHints")?.str("filename") ?: "").joinToString(" ")
+                if (CAM.containsMatchIn(t)) cam = true else best = maxOf(best, tier(t))
+            }
+            val r = Result(when { best >= 2 -> State.GOOD; !any -> State.NONE; cam && best == 0 -> State.CAM; else -> State.LOW }, best)
+            cache[id] = r
+            r
+        }
+    }
+
+    /** Returns the item with its quality badge, or null if it shouldn't be suggested. */
+    suspend fun filter(addons: List<Addon>, tmdbKey: String, item: Item): Item? {
+        if (!hasStreamAddons(addons)) return item
+        if (item.release.isNotEmpty() && item.release > java.time.LocalDate.now().toString()) return null
+        return try {
+            val id = if (item.tmdbId != 0) imdbCache.getOrPut("${item.type}${item.tmdbId}") { Tmdb.imdbId(tmdbKey, item) } else item.id
+            if (id.isEmpty()) return null
+            val r = check(addons, item.type, id)
+            if (r.state == State.GOOD) item.copy(badge = TIER[r.best]) else null
+        } catch (e: Exception) { null }
     }
 }
 

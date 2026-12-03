@@ -282,7 +282,8 @@ class MainActivity : ComponentActivity() {
                 val streams = Addons.streams(Repo.addons, meta.type, nv.id) {}
                 // Same release group first (like Stremio's binge mode), then the best playable stream.
                 val pick = streams.firstOrNull { stream != null && stream.bingeGroup.isNotEmpty() && it.bingeGroup == stream.bingeGroup && it.url.isNotEmpty() }
-                    ?: streams.filter { it.url.isNotEmpty() }.minByOrNull { Codec.rank(Codec.analyse(it).level) }
+                    ?: streams.filter { it.url.isNotEmpty() }.map { it to Codec.analyse(it) }
+                        .filter { it.second.level != Codec.Level.CAM }.sortedWith { a, b -> Codec.order.compare(a.second, b.second) }.firstOrNull()?.first
                 if (pick != null) play(meta, nv, pick) else nav.go(Screen.Streams(meta, nv))
             }
         }

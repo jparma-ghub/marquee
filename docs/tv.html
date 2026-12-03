@@ -249,7 +249,50 @@ const isImdb = id => /^tt\d+/.test(id || '');
 const bigPoster = (u) => (u || '').replace('/poster/small/', '/poster/medium/');
 const backdrop = (it, size) => isImdb(it.id) ? `https://images.metahub.space/background/${size}/${it.id.split(':')[0]}/img` : (it.background || bigPoster(it.poster));
 const tmdbImg = (p, s) => p ? `https://image.tmdb.org/t/p/${s}${p}` : '';
-const tmdbItem = (r, mt) => { const m = r.media_type || mt; return { id:'tmdb:'+m+':'+r.id, tmdb:r.id, mediaType:m, type: m === 'tv' ? 'series' : 'movie', name: r.name || r.title, poster: tmdbImg(r.poster_path,'w342'), background: tmdbImg(r.backdrop_path,'w1280') }; };
+const tmdbItem = (r, mt) => { const m = r.media_type || mt; return { id:'tmdb:'+m+':'+r.id, tmdb:r.id, mediaType:m, type: m === 'tv' ? 'series' : 'movie', name: r.name || r.title, poster: tmdbImg(r.poster_path,'w342'), background: tmdbImg(r.backdrop_path,'w1280'), rel: r.release_date || r.first_air_date || '' }; };
+
+/* ---------- quality and availability ----------
+   Before a title is suggested, your stream add-ons are asked whether a real copy exists.
+   Only titles with a 1080p, 2K or 4K stream that isn't a cinema cam recording are shown. Results are cached for hours. */
+const CAM_RE = /(^|[\s.\-_\[\(])(cam|camrip|hdcam|ts|hdts|telesync|tc|hdtc|telecine|scr|dvdscr|screener|pdvd|predvd)(?=$|[\s.\-_\]\)])/i;
+const streamText = s => [s.name, s.title, s.description, s.behaviorHints && s.behaviorHints.filename].filter(Boolean).join(' ');
+const tier = t => /2160p|\b4k\b|uhd/i.test(t) ? 4 : /1440p|\b2k\b/i.test(t) ? 3 : /1080p|\bfhd\b/i.test(t) ? 2 : /720p/i.test(t) ? 1 : 0;
+const TIER = ['', '720p', '1080p', '2K', '4K'];
+const hasStreamAddons = () => addons.some(a => (a.manifest.resources || []).some(r => (typeof r === 'string' ? r : r.name) === 'stream'));
+function avGet(id){ try { const v = JSON.parse(localStorage.getItem('mq_av_'+id)); if (v && Date.now() - v.t < (v.s === 'good' ? 12 : 4) * 3600e3) return v; } catch(e){} return null; }
+function avSet(id, v){ try { localStorage.setItem('mq_av_'+id, JSON.stringify({ ...v, t: Date.now() })); } catch(e){} }
+let avActive = 0; const avWait = [];
+async function limit(fn){ while (avActive >= 6) await new Promise(r => avWait.push(r)); avActive++; try { return await fn(); } finally { avActive--; const n = avWait.shift(); if (n) n(); } }
+async function fetchTimeout(url, ms){ const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); try { const r = await fetch(url, { signal:c.signal }); if (!r.ok) throw new Error('HTTP '+r.status); return await r.json(); } finally { clearTimeout(t); } }
+async function imdbFor(it){
+  if (!it.tmdb) return it.id;
+  const key = 'mq_imdb_' + it.mediaType + it.tmdb;
+  try { const c = localStorage.getItem(key); if (c !== null) return c; } catch(e){}
+  const x = await json(`https://api.themoviedb.org/3/${it.mediaType}/${it.tmdb}/external_ids?api_key=${encodeURIComponent(tmdbKey)}`);
+  try { localStorage.setItem(key, x.imdb_id || ''); } catch(e){}
+  return x.imdb_id || '';
+}
+/* good = 1080p or better, not cam. cam = only cinema recordings. low = only 720p or unknown. none = nothing yet. */
+async function availability(type, id){
+  const hit = avGet(id); if (hit) return hit;
+  return limit(async () => {
+    const vid = type === 'series' ? id + ':1:1' : id;
+    const list = addons.filter(a => supports(a,'stream',type,vid));
+    let best = 0, cam = false, any = false;
+    await Promise.all(list.map(async a => {
+      try { const r = await fetchTimeout(`${base(a.transportUrl)}/stream/${type}/${encodeURIComponent(vid)}.json`, 9000);
+        (r.streams || []).forEach(st => { if (!st.url) return; any = true; const t = streamText(st); if (CAM_RE.test(t)) cam = true; else best = Math.max(best, tier(t)); }); } catch(e){}
+    }));
+    const v = { s: best >= 2 ? 'good' : !any ? 'none' : (cam && best === 0) ? 'cam' : 'low', best };
+    avSet(id, v); return v;
+  });
+}
+async function checkItem(it){
+  if (!hasStreamAddons()) return it;
+  if (it.rel && it.rel > new Date().toISOString().slice(0,10)) return null;
+  try { const id = await imdbFor(it); if (!id) return null; const v = await availability(it.type, id); return v.s === 'good' ? { ...it, q: TIER[v.best] } : null; } catch(e){ return null; }
+}
+const STATUS = { none:'Not available yet', cam:'Cam quality only', low:'Only low quality so far' };
 async function rowItems(r){
   if (r.kind === 'continue') return continueList();
   if (rowCache.has(r.id)) return rowCache.get(r.id);
@@ -269,11 +312,12 @@ function continueList(){
 }
 
 /* ---------- cards ---------- */
+const STATUS_COLORS = { 'Cam quality only':'color:#ff6b6b', 'Not available yet':'color:#a19d95', 'Only low quality so far':'color:#f2c14e' };
 function card(it, wide){
   const img = wide ? (it.background && !isImdb(it.id) ? it.background : backdrop(it, 'medium')) : bigPoster(it.poster);
   const fallback = wide ? bigPoster(it.poster) : '';
   return `<button class="card f ${wide ? 'wide' : ''}" data-open="${esc(it.type)}|${esc(it.id)}" data-bg="${esc(it.tmdb ? it.background : backdrop(it, 'large'))}" ${it.tmdb ? `data-tmdb="${esc(it.mediaType)}|${esc(it.tmdb)}"` : ''}>
-    <div class="pic">${img ? `<img loading="lazy" src="${esc(img)}" alt="" onerror="${fallback ? `if(!this.dataset.f){this.dataset.f=1;this.src='${esc(fallback)}'}else this.remove()` : 'this.remove()'}">` : `<div class="ph" style="background:linear-gradient(160deg,#26262c,#3a2a2c)">${esc(it.name)}</div>`}${it.pct ? `<div class="bar"><i style="width:${it.pct}%"></i></div>` : ''}</div>
+    <div class="pic">${img ? `<img loading="lazy" src="${esc(img)}" alt="" onerror="${fallback ? `if(!this.dataset.f){this.dataset.f=1;this.src='${esc(fallback)}'}else this.remove()` : 'this.remove()'}">` : `<div class="ph" style="background:linear-gradient(160deg,#26262c,#3a2a2c)">${esc(it.name)}</div>`}${it.q ? `<span class="tag" style="${STATUS_COLORS[it.q] || ''}">${esc(it.q)}</span>` : ''}${it.pct ? `<div class="bar"><i style="width:${it.pct}%"></i></div>` : ''}</div>
     <div class="t">${esc(it.sub ? it.sub + ' · ' + it.name : it.name)}</div></button>`;
 }
 function shelf(title, items, wide, note){
@@ -297,7 +341,12 @@ function renderHome(){
   live.forEach(async (r,i) => {
     const box = $('#row'+i); if (!box) return;
     if (['trending','service','tmdb_list'].includes(r.kind) && !tmdbKey) return;
-    const items = await rowItems(r);
+    const raw = await rowItems(r);
+    let items = raw;
+    if (['trending','service','tmdb_list','catalog'].includes(r.kind)){
+      if (rowCache.has(r.id+'/ok')) items = rowCache.get(r.id+'/ok');
+      else { items = (await Promise.all(raw.slice(0, 30).map(checkItem))).filter(Boolean); rowCache.set(r.id+'/ok', items); }
+    }
     box.innerHTML = shelf(r.title, items, r.kind === 'continue');
     if (!$('#hero .txt') || $('#hero').dataset.empty) { const f = items[0]; if (f && r.kind !== 'continue') renderHero(f, true); }
   });
@@ -342,6 +391,11 @@ async function openDetail(type, id, autoplay){
       <button class="btn f" data-close="detail">Back</button></div></div></div>
       ${seasons.length ? `<div class="seasons">${seasons.map(s => `<button class="chip f ${s===curSeason?'on':''}" data-season="${s}">${s === 0 ? 'Specials' : 'Season '+s}</button>`).join('')}</div><div class="eps" id="eps"></div>` : ''}`;
     setArt(d.querySelector('.art'), bg);
+    if (hasStreamAddons()) availability(m.type, m.id).then(v => { const meta = d.querySelector('.meta'); if (!meta) return;
+      const sp = document.createElement('span'); sp.style.fontWeight = '700';
+      if (v.s === 'good'){ sp.style.color = 'var(--ok)'; sp.textContent = 'Best available: ' + TIER[v.best]; }
+      else { sp.style.color = v.s === 'cam' ? 'var(--bad)' : 'var(--warn)'; sp.textContent = STATUS[v.s]; }
+      meta.appendChild(sp); }).catch(() => {});
     if (seasons.length) renderEpisodes();
     if (autoplay) openStreams(firstVid); else focusFirst(d);
   } catch(e){ d.innerHTML = `<div class="sh"><h3>Couldn't open this title</h3><p>${esc(e.message)}</p><div class="btns" style="margin-top:16px"><button class="btn f" data-close="detail">Back</button></div></div>`; focusFirst(d); }
@@ -364,17 +418,20 @@ function analyse(s){
   const has = re => re.test(t);
   const f = { res: has(/2160p|\b4k\b|uhd/i) ? '4K' : has(/1080p/i) ? '1080p' : has(/720p/i) ? '720p' : '', hevc: has(/hevc|x265|h\.?265/i), av1: has(/\bav1\b/i), h264: has(/x264|h\.?264|\bavc\b/i),
     dv: has(/\bdv\b|dovi|dolby.?vision/i), hdr: has(/hdr/i), dts: has(/\bdts/i), truehd: has(/truehd/i), atmos: has(/atmos/i), eac3: has(/ddp|dd\+|e-?ac-?3/i), ac3: has(/\bac-?3\b|\bdd5|\bdd\b/i), mkv: has(/\.mkv|\bmkv\b|remux|bluray|web-?dl/i) };
-  const badges = [f.res, f.hevc && 'HEVC', f.av1 && 'AV1', f.h264 && 'H.264', f.hdr && 'HDR', f.dv && 'Dolby Vision', f.dts && 'DTS', f.truehd && 'TrueHD', f.atmos && 'Atmos', f.eac3 && 'DD+'].filter(Boolean);
-  if (!s.url) return { level:'no', badges, msg: s.infoHash ? 'Torrent link, needs a debrid stream' : 'No playable link' };
+  const tr = tier(t), isCam = CAM_RE.test(t);
+  const badges = [isCam && 'CAM', f.res || (tr === 3 ? '2K' : ''), f.hevc && 'HEVC', f.av1 && 'AV1', f.h264 && 'H.264', f.hdr && 'HDR', f.dv && 'Dolby Vision', f.dts && 'DTS', f.truehd && 'TrueHD', f.atmos && 'Atmos', f.eac3 && 'DD+'].filter(Boolean);
+  if (!s.url) return { level:'no', badges, tier:tr, msg: s.infoHash ? 'Torrent link, needs a debrid stream' : 'No playable link' };
+  if (isCam) return { level:'cam', badges, tier:0, msg:'Recorded in a cinema. Picture and sound will be poor' };
   const notes = []; let level = 'ok';
   if (f.dts || f.truehd){ level = 'tv'; notes.push(`${f.dts ? 'DTS' : 'TrueHD'} audio has no sound in browsers. The TV app converts it`); }
   if (f.hevc && !BROWSER.hevc){ level = 'tv'; notes.push('This browser can\'t play HEVC. Try Safari, or use the TV app'); }
   if (f.av1 && !BROWSER.av1){ level = 'tv'; notes.push('This browser can\'t play AV1'); }
   if ((f.eac3 || f.ac3) && !BROWSER.eac3 && level === 'ok'){ level = 'maybe'; notes.push('Dolby audio may be silent in this browser'); }
   if (level === 'ok' && f.mkv) { level = 'maybe'; notes.push('Probably an MKV file, which browsers often refuse. The TV app plays it'); }
-  return { level, badges, msg: notes.join('. ') || 'Should play in this browser' };
+  if (tr < 2) notes.push(tr === 1 ? 'Only 720p' : 'Quality not stated, may be low');
+  return { level, badges, tier:tr, msg: notes.join('. ') || 'Should play in this browser' };
 }
-const LV = { ok:['ok','Plays in browser'], maybe:['warn','Might play in browser'], tv:['warn','TV app only'], no:['bad','Can\'t play'] };
+const LV = { ok:['ok','Plays in browser'], maybe:['warn','Might play in browser'], tv:['warn','TV app only'], cam:['bad','Cam quality'], no:['bad','Can\'t play'] };
 let curStreams = [], curVideo = null;
 async function openStreams(videoId){
   curVideo = videoId; const L = $('#streams'); L.classList.remove('hide'); L.scrollTop = 0;
@@ -390,8 +447,9 @@ async function openStreams(videoId){
   }));
 }
 function paintStreams(){
-  const rank = { ok:0, maybe:1, tv:2, no:3 };
-  const rowsH = curStreams.map((x,i) => ({ ...x, i, v: analyse(x.s) })).sort((a,b) => rank[a.v.level] - rank[b.v.level]);
+  // Best picture first (4K, 2K, 1080p), cam copies and unplayable links last.
+  const rank = { ok:0, maybe:1, tv:2, cam:3, no:4 }; const bottom = l => l === 'cam' || l === 'no' ? 1 : 0;
+  const rowsH = curStreams.map((x,i) => ({ ...x, i, v: analyse(x.s) })).sort((a,b) => bottom(a.v.level) - bottom(b.v.level) || b.v.tier - a.v.tier || rank[a.v.level] - rank[b.v.level]);
   $('#slist').innerHTML = rowsH.map(({s,a,i,v}) => `<button class="st f" data-stream="${i}"><span class="nm">${esc(s.name || a.manifest.name)}</span><span class="bdg">${v.badges.map(b => `<em>${esc(b)}</em>`).join('')}</span>
     <span class="ds">${esc(s.title || s.description || '')}</span><span class="vd ${LV[v.level][0]}">${LV[v.level][1]}: ${esc(v.msg)}</span></button>`).join('');
 }
@@ -484,7 +542,13 @@ async function search(text){
   const el = $('#searchRows'); if (text.length < 2){ el.innerHTML = ''; return; }
   const cats = []; addons.forEach(a => (a.manifest.catalogs || []).forEach(c => { if ((c.extra || []).some(x => x.name === 'search') || (c.extraSupported || []).includes('search')) cats.push({a,c}); }));
   el.innerHTML = cats.map((x,i) => `<div id="sr${i}"></div>`).join('') || '<div class="empty">None of your add-ons support search.</div>';
-  cats.forEach(async ({a,c}, i) => { try { const r = await json(`${base(a.transportUrl)}/catalog/${c.type}/${encodeURIComponent(c.id)}/search=${encodeURIComponent(text)}.json`); const box = $('#sr'+i); if (box) box.innerHTML = shelf(`${c.type === 'series' ? 'Shows' : 'Movies'} · ${a.manifest.name}`, (r.metas || []).map(m => ({ ...m, type: m.type || c.type }))); } catch(err){} });
+  cats.forEach(async ({a,c}, i) => { try { const r = await json(`${base(a.transportUrl)}/catalog/${c.type}/${encodeURIComponent(c.id)}/search=${encodeURIComponent(text)}.json`); const box = $('#sr'+i); if (!box) return;
+    const metas = (r.metas || []).slice(0, 20).map(m => ({ ...m, type: m.type || c.type }));
+    box.innerHTML = shelf(`${c.type === 'series' ? 'Shows' : 'Movies'} · ${a.manifest.name}`, metas);
+    if (!hasStreamAddons()) return;
+    const tagged = await Promise.all(metas.map(async m => { try { const v = await availability(m.type, m.id); return { ...m, q: v.s === 'good' ? TIER[v.best] : STATUS[v.s] }; } catch(e){ return m; } }));
+    tagged.sort((x, y) => (TIER.includes(y.q) ? 1 : 0) - (TIER.includes(x.q) ? 1 : 0));
+    if (box.isConnected) box.innerHTML = shelf(`${c.type === 'series' ? 'Shows' : 'Movies'} · ${a.manifest.name}`, tagged); } catch(err){} });
 }
 
 /* ---------- remote-style navigation ---------- */
