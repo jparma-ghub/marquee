@@ -117,7 +117,7 @@ class VlcPlayerActivity : ComponentActivity() {
         cfg.optJSONArray("subs")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val u = arr.optJSONObject(i)?.optString("url").orEmpty()
-                if (u.isNotEmpty()) try { player.addSlave(Media.Slave.Type.Subtitle, Uri.parse(u), false) } catch (e: Exception) {}
+                if (u.isNotEmpty()) try { player.addSlave(org.videolan.libvlc.interfaces.IMedia.Slave.Type.Subtitle, Uri.parse(u), false) } catch (e: Exception) {}
             }
         }
 
