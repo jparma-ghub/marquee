@@ -1,0 +1,16 @@
+--- /home/claude/svbuild/node_modules/@stremio/stremio-video/src/withHTMLSubtitles/withHTMLSubtitles.js	2026-12-03 11:19:44.089721949 -0500
++++ node_modules/@stremio/stremio-video/src/withHTMLSubtitles/withHTMLSubtitles.js	2026-12-03 12:05:21.444073042 -0500
+@@ -359,7 +359,12 @@
+                 cueNode.style.color = textColor;
+                 cueNode.style.backgroundColor = backgroundColor;
+                 cueNode.style.fontWeight = bold ? 'bold' : 'normal';
+-                cueNode.style.textShadow = '-0.15rem -0.15rem 0.15rem ' + outlineColor + ', 0px -0.15rem 0.15rem ' + outlineColor + ', 0.15rem -0.15rem 0.15rem ' + outlineColor + ', -0.15rem 0px 0.15rem ' + outlineColor + ', 0.15rem 0px 0.15rem ' + outlineColor + ', -0.15rem 0.15rem 0.15rem ' + outlineColor + ', 0px 0.15rem 0.15rem ' + outlineColor + ', 0.15rem 0.15rem 0.15rem ' + outlineColor;
++                // Marquee: subtitle font and outline thickness
++                var mq = (typeof window !== 'undefined' && window.marqueeSubs) || {};
++                var w = (mq.outline !== undefined ? parseFloat(mq.outline) : 0.15);
++                if (mq.font) cueNode.style.setProperty('font-family', mq.font, 'important');
++                var o = w + 'rem';
++                cueNode.style.textShadow = w <= 0 ? 'none' : ['-' + o + ' -' + o, '0px -' + o, o + ' -' + o, '-' + o + ' 0px', o + ' 0px', '-' + o + ' ' + o, '0px ' + o, o + ' ' + o].map(function(p) { return p + ' ' + o + ' ' + outlineColor; }).join(', ');
+                 var cuesElement = cueNode.subtitlesTop ? topCuesElement : bottomCuesElement;
+                 cuesElement.appendChild(cueNode);
+                 cuesElement.appendChild(document.createElement('br'));
