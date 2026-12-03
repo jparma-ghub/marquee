@@ -19,6 +19,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install parser
+        run: npm install --prefix addon --no-audit --no-fund
       - name: Build add-on
         env:
           TMDB_KEY: ${{ secrets.TMDB_KEY }}

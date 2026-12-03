@@ -86,7 +86,8 @@ async function fixRecent(all) {
       const m = r.movie_results?.[0] || r.tv_results?.[0];
       if (!m) continue;
       const rel = +(m.release_date || m.first_air_date || '').slice(0, 4);
-      if (f.year && rel && f.year - rel > 3) { bad.add(f.id); continue; }
+      // Only films: a TV show can be nominated many years after it started.
+      if (r.movie_results?.[0] && !r.tv_results?.[0] && f.kind !== 'series' && f.year && rel && f.year - rel > 3) { bad.add(f.id); continue; }
       if (/^tt\d+$/.test(f.name) || !f.name) f.name = m.title || m.name || f.name;
       if (m.poster_path) f.poster = `https://image.tmdb.org/t/p/w342${m.poster_path}`;
     } catch (e) {}
@@ -97,6 +98,71 @@ async function fixRecent(all) {
 // Every title says whether it won or was nominated.
 const meta = (f, note, type = 'movie') => ({ id: f.id, type: f.kind || type, name: `${f.won ? 'Winner' : 'Nominee'} · ${f.name}`, poster: f.poster || poster(f.id), posterShape: 'poster', releaseInfo: f.year ? String(f.year) : undefined, description: note });
 
+
+// ---------- Emmys: Wikipedia's category pages have every winner and nominee by year ----------
+const emmyCache = new Map(); // "type:title" -> {id, name, poster} | null
+async function tmdbMatch(title, year, type) {
+  const key = `${type}:${title}`;
+  if (emmyCache.has(key)) return emmyCache.get(key);
+  let hit = null;
+  try {
+    const mt = type === 'movie' ? 'movie' : 'tv';
+    const r = await getJSON(`https://api.themoviedb.org/3/search/${mt}?query=${encodeURIComponent(title)}&api_key=${TMDB_KEY}`);
+    const yr = x => +((x.first_air_date || x.release_date || '').slice(0, 4)) || 0;
+    const norm = t => (t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const list = (r.results || []).filter(x => !year || !yr(x) || yr(x) <= year + 1);
+    const m = list.find(x => norm(x.name || x.title) === norm(title) || norm(x.original_name || x.original_title) === norm(title)) || list[0];
+    if (m) {
+      const e = await getJSON(`https://api.themoviedb.org/3/${mt}/${m.id}/external_ids?api_key=${TMDB_KEY}`);
+      if (e.imdb_id) hit = { id: e.imdb_id, name: m.name || m.title, poster: m.poster_path ? `https://image.tmdb.org/t/p/w342${m.poster_path}` : null, kind: type === 'movie' ? 'movie' : 'series' };
+    }
+  } catch (e) {}
+  emmyCache.set(key, hit);
+  return hit;
+}
+async function wikiAward(pages, type = 'series') {
+  if (!TMDB_KEY) return [];
+  const { load } = await import('cheerio');
+  const rows = [];
+  for (const page of pages) {
+    let html = '';
+    try {
+      const r = await getJSON(`https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(page)}&prop=text&redirects=1&format=json&formatversion=2`);
+      html = r.parse?.text || '';
+    } catch (e) { console.warn('wiki page failed', page, e.message); continue; }
+    const $ = load(html);
+    let found = 0;
+    $('table.wikitable').each((_, table) => {
+      const head = $(table).find('tr').first().text();
+      if (!/year/i.test(head)) return;
+      let year = 0;
+      $(table).find('tr').slice(1).each((__, tr) => {
+        const cells = $(tr).children('th,td');
+        const first = cells.first().text().trim();
+        const m = /^((?:19|20)\d{2})/.exec(first);
+        if (m) year = +m[1];
+        if (!year) return;
+        const it = $(tr).find('i').filter((___, el) => $(el).text().trim().length > 1).first();
+        const title = it.text().trim().replace(/\s*\[.*?\]\s*/g, '');
+        if (!title) return;
+        const style = ($(tr).attr('style') || '') + cells.map((___, c) => $(c).attr('style') || '').get().join(' ');
+        const won = /faeb86|gold|#fe9|#ff9/i.test(style) || it.closest('b').length > 0 || it.find('b').length > 0;
+        rows.push({ title, year, won }); found++;
+      });
+    });
+    console.log('wiki', page, found, 'rows');
+    await sleep(500);
+  }
+  const byId = new Map();
+  for (const r of rows) {
+    const hit = await tmdbMatch(r.title, r.year, type);
+    if (!hit) continue;
+    const prev = byId.get(hit.id);
+    byId.set(hit.id, { ...hit, year: prev ? Math.max(prev.year, r.year) : r.year, won: r.won || prev?.won || false });
+  }
+  return [...byId.values()].sort((a, b) => b.year - a.year || (b.won - a.won));
+}
+
 const catalogs = [];   // manifest entries
 // If a source fails today, keep yesterday's list instead of dropping it.
 let previous = [];
@@ -106,7 +172,7 @@ const files = {};      // path -> metas
 
 async function awardCatalog(id, name, q, nominees, allCategories = false, type = 'movie') {
   try {
-    const all = await award(q, nominees, allCategories);
+    const all = typeof q === 'function' ? await q() : await award(q, nominees, allCategories);
     if (!all.length) { keepOld(type, id); return; }
     await fixRecent(all);
     const PAGE = 100;
@@ -172,14 +238,25 @@ await awardCatalog('cannes-palme', "Cannes: Palme d'Or", 'Q179808', true);
 await awardCatalog('venice-lion', 'Venice: Golden Lion', 'Q209459', true);
 await awardCatalog('berlin-bear', 'Berlin: Golden Bear', 'Q154590', true);
 const EMMY = x => `Primetime Emmy Award for Outstanding ${x}`;
-await awardCatalog('emmys-all', 'Emmys: Every nominated show', { parent: 'Primetime Emmy Award' }, true, true, 'series');
-await awardCatalog('emmys-drama', 'Emmys: Drama Series', [EMMY('Drama Series')], true, true, 'series');
-await awardCatalog('emmys-comedy', 'Emmys: Comedy Series', [EMMY('Comedy Series')], true, true, 'series');
-await awardCatalog('emmys-limited', 'Emmys: Limited Series', [EMMY('Limited or Anthology Series'), EMMY('Limited Series'), EMMY('Miniseries')], true, true, 'series');
-await awardCatalog('emmys-acting', 'Emmys: Acting nominees', ['Lead Actor in a Drama Series', 'Lead Actress in a Drama Series', 'Lead Actor in a Comedy Series', 'Lead Actress in a Comedy Series', 'Supporting Actor in a Drama Series', 'Supporting Actress in a Drama Series', 'Supporting Actor in a Comedy Series', 'Supporting Actress in a Comedy Series', 'Lead Actor in a Limited or Anthology Series or Movie', 'Lead Actress in a Limited or Anthology Series or Movie'].map(EMMY), true, true, 'series');
-await awardCatalog('emmys-docs', 'Emmys: Documentary and Nonfiction', [EMMY('Documentary or Nonfiction Series'), EMMY('Documentary or Nonfiction Special')], true, true, 'series');
-await awardCatalog('emmys-reality', 'Emmys: Reality Competition', [EMMY('Reality-Competition Program'), EMMY('Reality Competition Program')], true, true, 'series');
-await awardCatalog('emmys-tv-movie', 'Emmys: Television Movie', [EMMY('Television Movie'), EMMY('Made for Television Movie')], true, true, 'movie');
+const EMMY_LISTS = [
+  ['emmys-drama', 'Emmys: Drama Series', [EMMY('Drama Series')], 'series'],
+  ['emmys-comedy', 'Emmys: Comedy Series', [EMMY('Comedy Series')], 'series'],
+  ['emmys-limited', 'Emmys: Limited Series', [EMMY('Limited or Anthology Series')], 'series'],
+  ['emmys-acting', 'Emmys: Acting nominees', ['Lead Actor in a Drama Series', 'Lead Actress in a Drama Series', 'Lead Actor in a Comedy Series', 'Lead Actress in a Comedy Series', 'Supporting Actor in a Drama Series', 'Supporting Actress in a Drama Series', 'Supporting Actor in a Comedy Series', 'Supporting Actress in a Comedy Series', 'Lead Actor in a Limited or Anthology Series or Movie', 'Lead Actress in a Limited or Anthology Series or Movie'].map(EMMY), 'series'],
+  ['emmys-docs', 'Emmys: Documentary and Nonfiction', [EMMY('Documentary or Nonfiction Series'), EMMY('Documentary or Nonfiction Special')], 'series'],
+  ['emmys-reality', 'Emmys: Reality Competition', [EMMY('Reality Competition Program')], 'series'],
+  ['emmys-variety', 'Emmys: Talk and Variety', [EMMY('Talk Series'), EMMY('Variety Talk Series'), EMMY('Variety Sketch Series')], 'series'],
+  ['emmys-tv-movie', 'Emmys: Television Movie', [EMMY('Television Movie')], 'movie'],
+];
+const emmyAll = new Map();
+for (const [id, name, pages, type] of EMMY_LISTS) {
+  await awardCatalog(id, name, async () => {
+    const list = await wikiAward(pages, type);
+    if (type === 'series') for (const f of list) { const p = emmyAll.get(f.id); emmyAll.set(f.id, p ? { ...p, won: p.won || f.won, year: Math.max(p.year, f.year) } : f); }
+    return list;
+  }, true, false, type);
+}
+await awardCatalog('emmys-all', 'Emmys: Every nominated show', async () => [...emmyAll.values()].sort((a, b) => b.year - a.year || (b.won - a.won)), true, false, 'series');
 
 // ---------- release calendar: popular titles arriving on streaming, rent or buy, and new episodes ----------
 if (TMDB_KEY) {
