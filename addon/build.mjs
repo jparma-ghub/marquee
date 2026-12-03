@@ -63,8 +63,29 @@ async function award(q, nominees, allCategories = false) {
   return [...byId.values()].sort((a, b) => b.year - a.year || (b.won - a.won));
 }
 
+// Wikidata is slow to fill in new films: some have no English title yet, and a few point at an older film
+// with the same name. For recent ceremonies (and any untitled film) check the IMDb id against TMDB.
+async function fixRecent(all) {
+  if (!TMDB_KEY) return;
+  const cutoff = new Date().getFullYear() - 3;
+  const bad = new Set();
+  for (const f of all) {
+    if (!(f.year >= cutoff || /^tt\d+$/.test(f.name))) continue;
+    try {
+      const r = await getJSON(`https://api.themoviedb.org/3/find/${f.id}?external_source=imdb_id&api_key=${TMDB_KEY}`);
+      const m = r.movie_results?.[0] || r.tv_results?.[0];
+      if (!m) continue;
+      const rel = +(m.release_date || m.first_air_date || '').slice(0, 4);
+      if (f.year && rel && f.year - rel > 3) { bad.add(f.id); continue; }
+      if (/^tt\d+$/.test(f.name) || !f.name) f.name = m.title || m.name || f.name;
+      if (m.poster_path) f.poster = `https://image.tmdb.org/t/p/w342${m.poster_path}`;
+    } catch (e) {}
+  }
+  for (let i = all.length - 1; i >= 0; i--) if (bad.has(all[i].id)) all.splice(i, 1);
+}
+
 // Every title says whether it won or was nominated.
-const meta = (f, note) => ({ id: f.id, type: 'movie', name: `${f.won ? 'Winner' : 'Nominee'} · ${f.name}`, poster: poster(f.id), posterShape: 'poster', releaseInfo: f.year ? String(f.year) : undefined, description: note });
+const meta = (f, note) => ({ id: f.id, type: 'movie', name: `${f.won ? 'Winner' : 'Nominee'} · ${f.name}`, poster: f.poster || poster(f.id), posterShape: 'poster', releaseInfo: f.year ? String(f.year) : undefined, description: note });
 
 const catalogs = [];   // manifest entries
 // If a source fails today, keep yesterday's list instead of dropping it.
@@ -77,17 +98,16 @@ async function awardCatalog(id, name, q, nominees, allCategories = false) {
   try {
     const all = await award(q, nominees, allCategories);
     if (!all.length) { keepOld('movie', id); return; }
-    if (nominees) {
-      const years = [...new Set(all.map(f => f.year).filter(Boolean))].sort((a, b) => b - a).slice(0, 60).map(String);
-      catalogs.push({ type: 'movie', id, name, extra: [{ name: 'genre', options: years, isRequired: false }], genres: years });
-      for (const y of years) files[`catalog/movie/${id}/genre=${y}.json`] = all.filter(f => String(f.year) === y).map(f => meta(f, f.won ? `Winner, ${y}` : `Nominee, ${y}`));
-      // Default view: the newest ceremony that Wikidata has fully filled in (the latest year can lag behind).
-      const full = years.find(y => all.filter(f => String(f.year) === y).length >= 5) || years[0];
-      files[`catalog/movie/${id}.json`] = all.filter(f => String(f.year) === full).map(f => meta(f, f.won ? `Winner, ${full}` : `Nominee, ${full}`));
-    } else {
-      catalogs.push({ type: 'movie', id, name });
-      files[`catalog/movie/${id}.json`] = all.slice(0, 200).map(f => meta(f, f.year ? `${f.won ? 'Winner' : 'Nominee'}, ${f.year}` : (f.won ? 'Winner' : 'Nominee')));
+    await fixRecent(all);
+    const PAGE = 100;
+    const tag = f => f.year ? `${f.won ? 'Winner' : 'Nominee'}, ${f.year}` : (f.won ? 'Winner' : 'Nominee');
+    // Default view: the whole history, newest ceremony first, 100 per page (Stremio asks for skip=100, 200...).
+    for (let i = 0; i < all.length; i += PAGE) {
+      files[i === 0 ? `catalog/movie/${id}.json` : `catalog/movie/${id}/skip=${i}.json`] = all.slice(i, i + PAGE).map(f => meta(f, tag(f)));
     }
+    const years = [...new Set(all.map(f => f.year).filter(Boolean))].sort((a, b) => b - a).map(String);
+    catalogs.push({ type: 'movie', id, name, extra: [{ name: 'genre', options: years, isRequired: false }, { name: 'skip', isRequired: false }], genres: years });
+    for (const y of years) files[`catalog/movie/${id}/genre=${y}.json`] = all.filter(f => String(f.year) === y).map(f => meta(f, tag(f)));
     console.log('built', id, all.length);
   } catch (e) { console.warn('skipped', id, e.message); keepOld('movie', id); }
   await sleep(1500);
