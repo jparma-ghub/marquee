@@ -27,6 +27,16 @@
   },
   {
    "type": "movie",
+   "id": "new-movies",
+   "name": "New movies"
+  },
+  {
+   "type": "series",
+   "id": "new-shows",
+   "name": "New series"
+  },
+  {
+   "type": "movie",
    "id": "svc-8-movies",
    "name": "Popular on Netflix"
   },
