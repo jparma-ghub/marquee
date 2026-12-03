@@ -62,6 +62,17 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun version(): String = BuildConfig.VERSION_NAME
 
+        /** "Play in: Stremio app": open the official Stremio app at a title's stream list. */
+        @JavascriptInterface
+        fun openStremio(link: String): Boolean {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return try {
+                if (intent.resolveActivity(packageManager) == null) return false
+                runOnUiThread { startActivity(intent) }
+                true
+            } catch (e: Exception) { false }
+        }
+
         /** TV or phone: the website adjusts its layout and remote navigation for TVs only. */
         @JavascriptInterface
         fun isTv(): Boolean = tv

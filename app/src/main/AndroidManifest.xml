@@ -17,6 +17,11 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="video/*" />
         </intent>
+        <!-- Lets Marquee find the official Stremio app for "Play in: Stremio app". -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="stremio" />
+        </intent>
     </queries>
 
     <application
