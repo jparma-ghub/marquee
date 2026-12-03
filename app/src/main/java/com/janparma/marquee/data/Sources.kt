@@ -167,7 +167,7 @@ object Tmdb {
  * Only titles with a 1080p, 2K or 4K stream that isn't a cinema cam recording are shown. Results are cached for hours.
  */
 object Availability {
-    enum class State { GOOD, CAM, LOW, NONE }
+    enum class State { GOOD, CAM, LOW, NONE, UNKNOWN }
     data class Result(val state: State, val best: Int, val at: Long = System.currentTimeMillis())
 
     val CAM = Regex("(^|[\\s.\\-_\\[(])(cam|camrip|hdcam|ts|hdts|telesync|tc|hdtc|telecine|scr|dvdscr|screener|pdvd|predvd)(?=$|[\\s.\\-_\\])])", RegexOption.IGNORE_CASE)
@@ -180,11 +180,12 @@ object Availability {
         else -> 0
     }
     fun text(s: Stream) = listOf(s.name, s.title, s.filename).joinToString(" ")
-    fun label(r: Result) = when (r.state) { State.GOOD -> TIER[r.best]; State.CAM -> "Cam quality only"; State.LOW -> "Only low quality so far"; State.NONE -> "Not available yet" }
+    fun label(r: Result) = when (r.state) { State.GOOD -> TIER[r.best]; State.CAM -> "Cam quality only"; State.LOW -> "Only low quality so far"; State.NONE -> "Not available yet"; State.UNKNOWN -> "" }
 
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Result>()
     private val imdbCache = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val gate = kotlinx.coroutines.sync.Semaphore(6)
+    // Small batches: stream add-ons refuse bursts of requests.
+    private val gate = kotlinx.coroutines.sync.Semaphore(3)
 
     fun hasStreamAddons(addons: List<Addon>) = addons.any { a ->
         val res = a.manifest.optJSONArray("resources") ?: return@any false
@@ -195,37 +196,43 @@ object Availability {
         cache[id]?.let { if (System.currentTimeMillis() - it.at < (if (it.state == State.GOOD) 12 else 4) * 3_600_000L) return it }
         return gate.withPermit {
             val vid = if (type == "series") "$id:1:1" else id
-            var best = 0; var cam = false; var any = false
-            coroutineScope {
+            var best = 0; var cam = false; var any = false; var unstated = false
+            val answers = coroutineScope {
                 addons.filter { Addons.supports(it, "stream", type, vid) }.map { a ->
                     async {
-                        withTimeoutOrNull(9000) {
+                        withTimeoutOrNull(12_000) {
                             try { Net.obj("${a.base}/stream/$type/${enc(vid)}.json").optJSONArray("streams")?.objects() } catch (e: Exception) { null }
-                        } ?: emptyList()
+                        }
                     }
-                }.awaitAll().flatten()
-            }.forEach { s ->
+                }.awaitAll()
+            }
+            // If no add-on answered (busy or offline) we can't tell, so the title stays and the result isn't remembered.
+            if (answers.all { it == null }) return@withPermit Result(State.UNKNOWN, 0)
+            answers.filterNotNull().flatten().forEach { s ->
                 if (s.str("url").isEmpty()) return@forEach
                 any = true
                 val t = listOf(s.str("name"), s.str("title"), s.str("description"), s.optJSONObject("behaviorHints")?.str("filename") ?: "").joinToString(" ")
-                if (CAM.containsMatchIn(t)) cam = true else best = maxOf(best, tier(t))
+                if (CAM.containsMatchIn(t)) { cam = true; return@forEach }
+                val q = tier(t); if (q == 0) unstated = true; best = maxOf(best, q)
             }
-            val r = Result(when { best >= 2 -> State.GOOD; !any -> State.NONE; cam && best == 0 -> State.CAM; else -> State.LOW }, best)
+            val r = Result(when { best >= 2 -> State.GOOD; !any -> State.NONE; unstated -> State.UNKNOWN; best == 1 -> State.LOW; cam -> State.CAM; else -> State.NONE }, best)
             cache[id] = r
             r
         }
     }
 
-    /** Returns the item with its quality badge, or null if it shouldn't be suggested. */
+    fun notYetOut(item: Item) = item.release.isNotEmpty() && item.release > java.time.LocalDate.now().toString()
+
+    /** Null only when we're sure it shouldn't be suggested (not out, nothing yet, cam only, only 720p). Otherwise the item, with a quality badge when known. */
     suspend fun filter(addons: List<Addon>, tmdbKey: String, item: Item): Item? {
         if (!hasStreamAddons(addons)) return item
-        if (item.release.isNotEmpty() && item.release > java.time.LocalDate.now().toString()) return null
+        if (notYetOut(item)) return null
         return try {
             val id = if (item.tmdbId != 0) imdbCache.getOrPut("${item.type}${item.tmdbId}") { Tmdb.imdbId(tmdbKey, item) } else item.id
-            if (id.isEmpty()) return null
+            if (id.isEmpty()) return item
             val r = check(addons, item.type, id)
-            if (r.state == State.GOOD) item.copy(badge = TIER[r.best]) else null
-        } catch (e: Exception) { null }
+            when (r.state) { State.GOOD -> item.copy(badge = TIER[r.best]); State.UNKNOWN -> item; else -> null }
+        } catch (e: Exception) { item }
     }
 }
 
@@ -241,7 +248,7 @@ object Awards {
         cache[key]?.let { if (System.currentTimeMillis() - it.first < 24 * 3_600_000L) return it.second }
         val won = "{ ?film p:P166 ?st. ?st ps:P166 wd:$q. OPTIONAL { ?st pq:P585 ?d } BIND(true AS ?won) }"
         val nom = "{ ?film p:P1411 ?st. ?st ps:P1411 wd:$q. OPTIONAL { ?st pq:P585 ?d } BIND(false AS ?won) }"
-        val sparql = "SELECT ?imdb ?filmLabel ?year ?won WHERE { ${if (nominees) "$won UNION $nom" else won} ?film wdt:P345 ?imdb. BIND(YEAR(?d) AS ?year) SERVICE wikibase:label { bd:serviceParam wikibase:language \"en\". } }"
+        val sparql = "SELECT ?imdb ?filmLabel ?year ?won WHERE { ${if (nominees) "$won UNION $nom" else won} ?film wdt:P345 ?imdb. BIND(YEAR(?d) AS ?year) OPTIONAL { ?film rdfs:label ?filmLabel FILTER(LANG(?filmLabel) = \"en\") } }"
         val r = Net.obj("https://query.wikidata.org/sparql?format=json&query=${enc(sparql)}", headers = mapOf("Accept" to "application/sparql-results+json"))
         val byId = LinkedHashMap<String, Film>()
         r.optJSONObject("results")?.optJSONArray("bindings")?.objects()?.forEach { b ->

@@ -165,8 +165,9 @@ main{padding-bottom:60px}
 <style>
 .browse{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);gap:28px;padding:96px max(4vw,16px) 40px;align-items:start}
 .cats{position:sticky;top:84px;max-height:calc(100vh - 100px);overflow-y:auto;display:grid;gap:2px;padding-right:6px;scrollbar-width:thin}
-.cats h4{margin:16px 10px 6px;font-size:13px;color:var(--dim);font-weight:600}
-.cats h4:first-child{margin-top:0}
+.cat.grp{color:var(--ink);font-weight:700;font-size:16px;margin-top:6px;display:flex;gap:8px}
+.cat.grp span{width:14px;color:var(--dim)}
+.cat.sub{padding-left:34px}
 .cat{text-align:left;padding:10px 12px;border-radius:10px;color:var(--dim);font-weight:600;font-size:15px}
 .cat.on{background:var(--panel);color:var(--ink)}
 .cat:focus{background:var(--ink);color:#0a0a0c;transform:none}
@@ -282,7 +283,7 @@ const hasStreamAddons = () => addons.some(a => (a.manifest.resources || []).some
 function avGet(id){ try { const v = JSON.parse(localStorage.getItem('mq_av_'+id)); if (v && Date.now() - v.t < (v.s === 'good' ? 12 : 4) * 3600e3) return v; } catch(e){} return null; }
 function avSet(id, v){ try { localStorage.setItem('mq_av_'+id, JSON.stringify({ ...v, t: Date.now() })); } catch(e){} }
 let avActive = 0; const avWait = [];
-async function limit(fn){ while (avActive >= 6) await new Promise(r => avWait.push(r)); avActive++; try { return await fn(); } finally { avActive--; const n = avWait.shift(); if (n) n(); } }
+async function limit(fn){ while (avActive >= 3) await new Promise(r => avWait.push(r)); avActive++; try { return await fn(); } finally { avActive--; const n = avWait.shift(); if (n) n(); } }
 async function fetchTimeout(url, ms){ const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); try { const r = await fetch(url, { signal:c.signal }); if (!r.ok) throw new Error('HTTP '+r.status); return await r.json(); } finally { clearTimeout(t); } }
 async function imdbFor(it){
   if (!it.tmdb) return it.id;
@@ -298,19 +299,37 @@ async function availability(type, id){
   return limit(async () => {
     const vid = type === 'series' ? id + ':1:1' : id;
     const list = addons.filter(a => supports(a,'stream',type,vid));
-    let best = 0, cam = false, any = false;
+    let best = 0, cam = false, any = false, unstated = false, answered = 0;
     await Promise.all(list.map(async a => {
-      try { const r = await fetchTimeout(`${base(a.transportUrl)}/stream/${type}/${encodeURIComponent(vid)}.json`, 9000);
-        (r.streams || []).forEach(st => { if (!st.url) return; any = true; const t = streamText(st); if (CAM_RE.test(t)) cam = true; else best = Math.max(best, tier(t)); }); } catch(e){}
+      try { const r = await fetchTimeout(`${base(a.transportUrl)}/stream/${type}/${encodeURIComponent(vid)}.json`, 12000); answered++;
+        (r.streams || []).forEach(st => { if (!st.url) return; any = true; const t = streamText(st); if (CAM_RE.test(t)) { cam = true; return; } const q = tier(t); if (!q) unstated = true; best = Math.max(best, q); }); } catch(e){}
     }));
-    const v = { s: best >= 2 ? 'good' : !any ? 'none' : (cam && best === 0) ? 'cam' : 'low', best };
+    // If no add-on answered (busy or offline), we can't tell, so don't hide the title and don't remember the result.
+    if (!answered) return { s:'unknown', best:0 };
+    const v = { s: best >= 2 ? 'good' : !any ? 'none' : unstated ? 'unknown' : best === 1 ? 'low' : cam ? 'cam' : 'none', best };
     avSet(id, v); return v;
   });
 }
+/* Returns null only when we're sure: not released yet, nothing out, cam only or only 720p. Otherwise keeps it (with a quality badge when known). */
 async function checkItem(it){
   if (!hasStreamAddons()) return it;
   if (it.rel && it.rel > new Date().toISOString().slice(0,10)) return null;
-  try { const id = await imdbFor(it); if (!id) return null; const v = await availability(it.type, id); return v.s === 'good' ? { ...it, q: TIER[v.best] } : null; } catch(e){ return null; }
+  try { const id = await imdbFor(it); if (!id) return it; const v = await availability(it.type, id);
+    if (v.s === 'good') return { ...it, q: TIER[v.best] }; if (v.s === 'unknown') return it; return null; } catch(e){ return it; }
+}
+const notYetOut = it => it.rel && it.rel > new Date().toISOString().slice(0,10);
+/* Show a list straight away, then drop titles confirmed unavailable and add quality badges as checks come back. */
+function renderPruned(container, items, wide, onEmpty){
+  const list = items.filter(i => !notYetOut(i));
+  container.innerHTML = list.map(i => card(i, wide)).join('');
+  if (!hasStreamAddons()) return;
+  let left = list.length;
+  list.forEach((it, n) => checkItem(it).then(ok => {
+    const el = container.children[0] && [...container.querySelectorAll('.card')].find(c => c.dataset.key === String(n));
+    if (el){ if (!ok) el.remove(); else if (ok.q && !el.querySelector('.tag')) el.querySelector('.pic').insertAdjacentHTML('beforeend', `<span class="tag">${esc(ok.q)}</span>`); }
+    if (--left === 0 && !container.querySelector('.card') && onEmpty) onEmpty();
+  }));
+  [...container.querySelectorAll('.card')].forEach((c, n) => c.dataset.key = String(n));
 }
 const STATUS = { none:'Not available yet', cam:'Cam quality only', low:'Only low quality so far' };
 async function rowItems(r){
@@ -383,13 +402,13 @@ function renderHome(){
   HOME.forEach(async h => {
     const box = $('#home-'+h.id); if (!box) return;
     let items = rowCache.get('home/'+h.id);
-    if (!items){
-      try { items = await h.load(); } catch(e){ items = []; }
-      if (!h.raw) items = (await Promise.all(items.slice(0, 60).map(checkItem))).filter(Boolean).slice(0, 30);
-      if (!h.raw) rowCache.set('home/'+h.id, items);
-    }
+    if (!items){ try { items = await h.load(); } catch(e){ items = []; } if (!h.raw) rowCache.set('home/'+h.id, items); }
     if (!box.isConnected) return;
-    box.innerHTML = shelf(h.title, items, h.wide);
+    const seen = new Set(); items = items.filter(i => i && i.id && !seen.has(i.id) && seen.add(i.id)).filter(i => !notYetOut(i)).slice(0, 40);
+    if (!items.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="row"><h3>${esc(h.title)}</h3><div class="shelf"></div></div>`;
+    if (h.raw) box.querySelector('.shelf').innerHTML = items.map(i => card(i, h.wide)).join('');
+    else renderPruned(box.querySelector('.shelf'), items, h.wide, () => { box.innerHTML = ''; });
     if ($('#hero').dataset.empty && !h.raw && items[0]) renderHero(items[0], true);
   });
 }
@@ -587,7 +606,8 @@ document.addEventListener('click', async e => {
     if (d.season){ curSeason = +d.season; document.querySelectorAll('[data-season]').forEach(x => x.classList.toggle('on', x === b)); renderEpisodes(); return; }
     if (d.close){ $('#'+d.close).classList.add('hide'); focusFirst(scope()); return; }
     if (d.lib){ libFilter = d.lib; renderLibrary(); return; }
-    if (d.cat){ const c = categories().flatMap(g => g.items).find(x => x.id === d.cat); if (c) showCategory(c); return; }
+    if (d.cat){ const c = categories().flatMap(g => g.items).find(x => x.id === d.cat); if (c){ showCategory(c); } return; }
+    if (d.grp){ openGroups.has(d.grp) ? openGroups.delete(d.grp) : openGroups.add(d.grp); try { localStorage.setItem('mq_open', JSON.stringify([...openGroups])); } catch(e){} paintCats(); const again = document.querySelector(`[data-grp="${CSS.escape(d.grp)}"]`); if (again) again.focus(); return; }
     if (d.year){ showCategory(curCat, +d.year); return; }
     if (b.id === 'meBtn'){ renderWho(); return; }
     if (b.id === 'libToggle'){
@@ -619,13 +639,13 @@ async function wikidataAward(q, nominees){
   try { const c = JSON.parse(localStorage.getItem(key)); if (c && Date.now() - c.t < 24 * 3600e3) return c.v; } catch(e){}
   const won = `{ ?film p:P166 ?st. ?st ps:P166 wd:${q}. OPTIONAL { ?st pq:P585 ?d } BIND(true AS ?won) }`;
   const nom = `{ ?film p:P1411 ?st. ?st ps:P1411 wd:${q}. OPTIONAL { ?st pq:P585 ?d } BIND(false AS ?won) }`;
-  const sparql = `SELECT ?imdb ?filmLabel ?year ?won WHERE { ${nominees ? won + ' UNION ' + nom : won} ?film wdt:P345 ?imdb. BIND(YEAR(?d) AS ?year) SERVICE wikibase:label { bd:serviceParam wikibase:language "en". } }`;
-  const r = await json('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(sparql));
+  const sparql = `SELECT ?imdb ?filmLabel ?year ?won WHERE { ${nominees ? won + ' UNION ' + nom : won} ?film wdt:P345 ?imdb. BIND(YEAR(?d) AS ?year) OPTIONAL { ?film rdfs:label ?filmLabel FILTER(LANG(?filmLabel) = "en") } }`;
+  const r = await fetchTimeout('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(sparql), 30000);
   const byId = new Map();
   for (const b of r.results.bindings){
     const id = b.imdb.value; if (!/^tt\d+$/.test(id)) continue;
     const prev = byId.get(id); const won = b.won && b.won.value === 'true'; const year = b.year ? +b.year.value : 0;
-    if (!prev || won) byId.set(id, { id, type:'movie', name: b.filmLabel.value, poster:`https://images.metahub.space/poster/medium/${id}/img`, year: prev && !year ? prev.year : year || (prev && prev.year) || 0, won: won || (prev && prev.won) });
+    if (!prev || won) byId.set(id, { id, type:'movie', name: b.filmLabel ? b.filmLabel.value : id, poster:`https://images.metahub.space/poster/medium/${id}/img`, year: prev && !year ? prev.year : year || (prev && prev.year) || 0, won: won || (prev && prev.won) });
   }
   const v = [...byId.values()].sort((a,b) => b.year - a.year || (b.won ? 1 : 0) - (a.won ? 1 : 0));
   try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), v })); } catch(e){}
@@ -635,8 +655,7 @@ const TMDB_GENRES = [[28,'Action'],[35,'Comedy'],[18,'Drama'],[80,'Crime'],[53,'
 const SERVICES = [[8,'Netflix'],[337,'Disney+'],[350,'Apple TV+'],[119,'Prime Video'],[531,'Paramount+'],[230,'Crave'],[1899,'Max']];
 async function tmdbPages(path, pages){ const out = []; for (let p = 1; p <= pages; p++){ const r = await tmdbGet(`${path}${path.includes('?') ? '&' : '?'}page=${p}`); out.push(...(r.results || [])); } return out; }
 function categories(){
-  const g = [];
-  g.push({ group:'Awards', items:[
+  const g = [], awards = { group:'Awards', items:[
     { id:'osc-bp', title:'Oscars: Best Picture', sub:'Winners and nominees, by ceremony year', award:AWARDS.bestPicture, nominees:true },
     { id:'osc-int', title:'Oscars: International Feature', sub:'Winners and nominees, by ceremony year', award:AWARDS.international, nominees:true },
     { id:'osc-doc', title:'Oscars: Documentary', sub:'Winners and nominees', award:AWARDS.documentary, nominees:true },
@@ -644,28 +663,37 @@ function categories(){
     { id:'lion', title:'Venice: Golden Lion', sub:'Every winner of the top prize at Venice', award:AWARDS.lion },
     { id:'bear', title:'Berlin: Golden Bear', sub:'Every winner of the top prize at Berlin', award:AWARDS.bear },
     { id:'bafta', title:'BAFTA: Best Film', sub:'British Academy winners', award:AWARDS.bafta }
-  ]});
+  ]};
+  let critics = null;
   if (tmdbKey){
-    g.push({ group:'Critics\' picks', items:[
+    critics = ({ group:'Critics\' picks', items:[
       { id:'top-mov', title:'Top rated movies', sub:'Highest rated of all time', load: async () => (await tmdbPages('movie/top_rated', 3)).map(x => tmdbItem(x, 'movie')) },
       { id:'top-int', title:'Top rated international films', sub:'Highest rated films not in English', load: async () => (await tmdbPages('discover/movie?sort_by=vote_average.desc&vote_count.gte=800', 6)).filter(x => x.original_language !== 'en').map(x => tmdbItem(x, 'movie')) },
       { id:'top-tv', title:'Top rated shows', sub:'Highest rated series of all time', load: async () => (await tmdbPages('tv/top_rated', 3)).map(x => tmdbItem(x, 'tv')) }
     ]});
+    g.push({ group:'Genres', items: TMDB_GENRES.map(([id, n]) => ({ id:'gen-'+id, title:n, sub:`Popular, well-reviewed ${n.toLowerCase()} movies`, load: async () => (await tmdbPages(`discover/movie?with_genres=${id}&sort_by=popularity.desc&vote_count.gte=300`, 3)).map(x => tmdbItem(x, 'movie')) })) });
     g.push({ group:'Streaming services', items: SERVICES.map(([id, n]) => ({ id:'svc-'+id, title:n, sub:`Popular on ${n} in Canada`, load: async () => {
       const [tv, mv] = await Promise.all([tmdbPages(`discover/tv?with_watch_providers=${id}&watch_region=CA&sort_by=popularity.desc`, 2), tmdbPages(`discover/movie?with_watch_providers=${id}&watch_region=CA&sort_by=popularity.desc`, 2)]);
       const out = []; for (let i = 0; i < Math.max(tv.length, mv.length); i++){ if (tv[i]) out.push(tmdbItem(tv[i], 'tv')); if (mv[i]) out.push(tmdbItem(mv[i], 'movie')); } return out; } })) });
-    g.push({ group:'Genres', items: TMDB_GENRES.map(([id, n]) => ({ id:'gen-'+id, title:n, sub:`Popular, well-reviewed ${n.toLowerCase()} movies`, load: async () => (await tmdbPages(`discover/movie?with_genres=${id}&sort_by=popularity.desc&vote_count.gte=300`, 3)).map(x => tmdbItem(x, 'movie')) })) });
   }
+  g.push(awards); if (critics) g.push(critics);
   const mine = rows.filter(r => !['continue','trending'].includes(r.kind) && !(r.kind === 'service' && !tmdbKey) && !(r.kind === 'tmdb_list' && !tmdbKey));
   if (mine.length) g.push({ group:'Your lists', items: mine.map(r => ({ id:'row-'+r.id, title:r.title, sub:'Added in the control panel', load: () => rowItems(r), raw: r.kind === 'mylist' })) });
   return g;
 }
 let curCat = null, curYear = null, catToken = 0;
+let openGroups = null;
 function renderBrowse(){
   const groups = categories();
   if (!curCat) curCat = groups[0].items[0];
-  $('#cats').innerHTML = groups.map(g => `<h4>${esc(g.group)}</h4>` + g.items.map(c => `<button class="cat f ${c.id === curCat.id ? 'on' : ''}" data-cat="${esc(c.id)}">${esc(c.title)}</button>`).join('')).join('');
-  showCategory(curCat);
+  if (!openGroups){ try { openGroups = new Set(JSON.parse(localStorage.getItem('mq_open') || 'null') || [groups[0].group]); } catch(e){ openGroups = new Set([groups[0].group]); } }
+  paintCats(groups); showCategory(curCat);
+}
+function paintCats(groups){
+  groups = groups || categories();
+  $('#cats').innerHTML = groups.map(g => { const open = openGroups.has(g.group) || g.items.some(c => c.id === curCat.id) && openGroups.has(g.group);
+    return `<button class="cat grp f" data-grp="${esc(g.group)}" aria-expanded="${open}"><span>${open ? '▾' : '▸'}</span> ${esc(g.group)}</button>` +
+      (open ? g.items.map(c => `<button class="cat sub f ${c.id === curCat.id ? 'on' : ''}" data-cat="${esc(c.id)}">${esc(c.title)}</button>`).join('') : ''); }).join('');
 }
 async function showCategory(c, year){
   curCat = c; const token = ++catToken;
@@ -684,11 +712,10 @@ async function showCategory(c, year){
     } else items = await c.load();
   } catch(e){ if (token === catToken) $('#catGrid').innerHTML = `<div class="empty">Couldn't load this list (${esc(e.message)}).</div>`; return; }
   if (token !== catToken) return;
-  // Show titles as they're confirmed available in good quality, in list order.
-  $('#catGrid').innerHTML = ''; let shown = 0;
-  const checks = items.slice(0, 120).map(it => c.raw ? Promise.resolve(it) : checkItem(it));
-  for (const p of checks){ const ok = await p; if (token !== catToken) return; if (ok){ $('#catGrid').insertAdjacentHTML('beforeend', card(ok)); shown++; } }
-  if (!shown) $('#catGrid').innerHTML = '<div class="empty">Nothing in this list is available in good quality right now.</div>';
+  const seen = new Set(); items = items.filter(i => i && i.id && !seen.has(i.id) && seen.add(i.id)).slice(0, 120);
+  if (!items.length){ $('#catGrid').innerHTML = '<div class="empty">This list is empty.</div>'; return; }
+  const empty = () => { if (token === catToken) $('#catGrid').innerHTML = '<div class="empty">Nothing in this list is available in good quality right now.</div>'; };
+  if (c.raw) $('#catGrid').innerHTML = items.map(i => card(i)).join(''); else renderPruned($('#catGrid'), items, false, empty);
 }
 
 /* ---------- remote-style navigation ---------- */

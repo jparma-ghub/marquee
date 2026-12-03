@@ -63,10 +63,18 @@ fun BrowseScreen(nav: Nav) {
                 }
             } else { years = emptyList(); cat.load?.invoke() ?: emptyList() }
         } catch (e: Exception) { status = "Couldn't load this list"; return@LaunchedEffect }
-        // Check availability in parallel, but reveal titles in list order as they're confirmed.
-        val checks = items.take(120).map { if (cat.raw) async { it } else async { Availability.filter(Repo.addons, Repo.tmdbKey, it) } }
-        for (c in checks) c.await()?.let { shown += it }
-        status = if (shown.isEmpty()) "Nothing in this list is available in good quality right now." else ""
+        // Show the whole list straight away, then drop titles confirmed unavailable and add quality badges as checks return.
+        val list = items.distinctBy { it.id }.filterNot { Availability.notYetOut(it) }.take(120)
+        shown.addAll(list)
+        status = if (list.isEmpty()) "This list is empty." else ""
+        if (!cat.raw) list.map { item ->
+            async {
+                val r = Availability.filter(Repo.addons, Repo.tmdbKey, item)
+                val i = shown.indexOfFirst { it.id == item.id }
+                if (i >= 0) { if (r == null) shown.removeAt(i) else if (r.badge.isNotEmpty()) shown[i] = r }
+            }
+        }.forEach { it.await() }
+        if (shown.isEmpty() && list.isNotEmpty()) status = "Nothing in this list is available in good quality right now."
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -74,11 +82,17 @@ fun BrowseScreen(nav: Nav) {
         Row(Modifier.fillMaxSize().padding(top = 18.dp)) {
             LazyColumn(Modifier.width(300.dp).fillMaxHeight(), contentPadding = PaddingValues(start = 40.dp, end = 12.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 groups.forEach { g ->
-                    item(key = "h-" + g.name) { Text(g.name, Modifier.padding(start = 12.dp, top = 16.dp, bottom = 6.dp), color = C.dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-                    items(g.items, key = { it.id }) { c ->
+                    val open = g.name in openGroups
+                    item(key = "h-" + g.name) {
+                        Tile({ if (open) openGroups.remove(g.name) else openGroups.add(g.name) }, Modifier.fillMaxWidth().padding(top = 6.dp), radius = 10.dp, scale = 1.02f,
+                            container = androidx.compose.ui.graphics.Color.Transparent) {
+                            Text((if (open) "▾  " else "▸  ") + g.name, Modifier.padding(horizontal = 12.dp, vertical = 10.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (open) items(g.items, key = { it.id }) { c ->
                         Tile({ if (c.id != cat.id) { year = null; cat = c } }, Modifier.fillMaxWidth(), radius = 10.dp, scale = 1.02f,
                             container = if (c.id == cat.id) C.panel2 else androidx.compose.ui.graphics.Color.Transparent) {
-                            Text(c.title, Modifier.padding(horizontal = 12.dp, vertical = 10.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text(c.title, Modifier.padding(start = 34.dp, end = 12.dp, top = 9.dp, bottom = 9.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -99,5 +113,6 @@ fun BrowseScreen(nav: Nav) {
     }
 }
 
-/** Remembers the last category so coming back from a title lands where you were. */
+/** Remembers the last category and which groups are open, so coming back from a title lands where you were. */
 private var lastCategory: Repo.Category? = null
+private val openGroups = androidx.compose.runtime.mutableStateListOf("Genres")
