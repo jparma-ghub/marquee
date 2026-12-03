@@ -278,6 +278,127 @@ index 6523cd7..8efc8a1 100755
  const React = require('react');
  const ReactDOM = require('react-dom/client');
  const { HashRouter } = require('react-router-dom');
+diff --git a/src/routes/Details/Streams/Stream.less b/src/routes/Details/Streams/Stream.less
+index aeed51c..9e22a58 100644
+--- a/src/routes/Details/Streams/Stream.less
++++ b/src/routes/Details/Streams/Stream.less
+@@ -62,6 +62,26 @@
+         overflow-wrap: anywhere;
+     }
+ 
++    .quality {
++        flex: none;
++        display: inline-flex;
++        align-items: center;
++        height: 1.25rem;
++        padding: 0 0.4rem;
++        border-radius: 4px;
++        background-color: rgba(255, 255, 255, 0.14);
++        color: var(--foreground-color-primary);
++        font-size: 0.6875rem;
++        font-weight: 800;
++        letter-spacing: 0.03em;
++        white-space: nowrap;
++    }
++
++    .quality-low {
++        background-color: var(--danger-color);
++        color: #fff;
++    }
++
+     .flag {
+         flex: none;
+         display: inline-flex;
+diff --git a/src/routes/Details/Streams/Stream.tsx b/src/routes/Details/Streams/Stream.tsx
+index b202607..01415ba 100644
+--- a/src/routes/Details/Streams/Stream.tsx
++++ b/src/routes/Details/Streams/Stream.tsx
+@@ -14,6 +14,7 @@ import { useCore } from 'stremio/core';
+ import useRowMenu from 'stremio/common/useRowMenu';
+ import useStreamPlay from './useStreamPlay';
+ import styles from './Stream.less';
++import { streamQuality } from 'stremio/common/streamQuality';
+ 
+ type Props = {
+     className?: string,
+@@ -51,6 +52,7 @@ const Stream = ({ className, stream, playerType, downloadsEnabled, streamingServ
+     const { href, target, download, external, play } = useStreamPlay(stream, playerType, { videoId, videoReleased, canMarkWatched, onPlay });
+     const externalPlayer = stream.deepLinks?.externalPlayer;
+     const name = stream.name || addonName;
++    const quality = useMemo(() => streamQuality(stream), [stream]);
+     const lastUsed = stream.lastUsed === true;
+     const progress = typeof stream.progress === 'number' && stream.progress > 0 ? stream.progress : null;
+     const thumbnail = typeof stream.thumbnail === 'string' && stream.thumbnail.length > 0 ? stream.thumbnail : null;
+@@ -130,6 +132,12 @@ const Stream = ({ className, stream, playerType, downloadsEnabled, streamingServ
+                             :
+                             <div className={styles['name']} title={name}>{name}</div>
+                     }
++                    {
++                        quality.label ?
++                            <div className={classNames(styles['quality'], { [styles['quality-low']]: quality.cam || quality.tier === 0.5 })} title={quality.cam ? 'Recorded in a cinema: poor picture and sound' : quality.label}>{quality.label}</div>
++                            :
++                            null
++                    }
+                     {
+                         lastUsed ?
+                             <div className={styles['flag']}>{t('DETAILS_LAST_USED', { defaultValue: 'Last used' })}</div>
+diff --git a/src/routes/Details/Streams/useStreamsByAddon.ts b/src/routes/Details/Streams/useStreamsByAddon.ts
+index 0825b4c..8e3c46f 100644
+--- a/src/routes/Details/Streams/useStreamsByAddon.ts
++++ b/src/routes/Details/Streams/useStreamsByAddon.ts
+@@ -2,6 +2,7 @@
+ 
+ import { useMemo } from 'react';
+ import useModelState from 'stremio/common/useModelState';
++import { sortByQuality } from 'stremio/common/streamQuality';
+ 
+ type StreamGroup = {
+     addon: Addon,
+@@ -32,7 +33,7 @@ const useStreamsByAddon = (streams: MetaDetails['streams']): StreamsByAddon => {
+                 loadingCount++;
+             } else if (content.type === 'Ready' && content.content.length > 0) {
+                 const name = titles.find(({ transportUrl }) => transportUrl === addon.transportUrl)?.title ?? addon.manifest.name;
+-                groups.push({ addon, name, streams: content.content });
++                groups.push({ addon, name, streams: sortByQuality(content.content) });
+                 total += content.content.length;
+             }
+         });
+diff --git a/src/routes/Player/SubtitlesMenu/SubtitlesMenu.js b/src/routes/Player/SubtitlesMenu/SubtitlesMenu.js
+index 5b752bd..f13976d 100644
+--- a/src/routes/Player/SubtitlesMenu/SubtitlesMenu.js
++++ b/src/routes/Player/SubtitlesMenu/SubtitlesMenu.js
+@@ -9,6 +9,7 @@ const { Button } = require('stremio/components');
+ const styles = require('./styles');
+ const { t } = require('i18next');
+ const { default: Stepper } = require('./Stepper');
++const { default: MarqueeStyle } = require('./MarqueeStyle');
+ const { default: SubtitleVariant } = require('./SubtitleVariant');
+ const { snapSubtitleDelay, SUBTITLES_DELAY_STEP_MS } = require('../subtitleDelay');
+ 
+@@ -252,6 +253,7 @@ const SubtitlesMenu = React.memo(React.forwardRef((props, ref) => {
+                         disabled={props.assSubtitlesStylingActive || (props.selectedSubtitlesTrackId && props.subtitlesOffset === null) || (props.selectedExtraSubtitlesTrackId && props.extraSubtitlesOffset === null)}
+                         onChange={onSubtitlesOffsetChanged}
+                     />
++                    <MarqueeStyle className={styles['stepper']} disabled={props.assSubtitlesStylingActive || (!props.selectedSubtitlesTrackId && !props.selectedExtraSubtitlesTrackId)} />
+                 </div>
+             </div>
+         </div>
+diff --git a/src/routes/Player/useSubtitles.ts b/src/routes/Player/useSubtitles.ts
+index 219e427..60b2466 100644
+--- a/src/routes/Player/useSubtitles.ts
++++ b/src/routes/Player/useSubtitles.ts
+@@ -220,6 +220,11 @@ const useSubtitles = ({
+         currentVideo.setSubtitlesBold(currentSettings.subtitlesBold);
+     }, []);
+ 
++    // Marquee: apply subtitle style changes made from the in-player menu straight away
++    useEffect(() => {
++        if (videoRef.current) applySubtitleStyle();
++    }, [settings.subtitlesSize, settings.subtitlesOffset, settings.subtitlesTextColor, settings.subtitlesBackgroundColor, settings.subtitlesOutlineColor, settings.subtitlesBold]);
++
+     const rememberTrack = useCallback((track: SubtitleTrack, embedded: boolean) => {
+         streamStateChanged({
+             subtitleTrack: {
 diff --git a/src/routes/Settings/Player/Player.tsx b/src/routes/Settings/Player/Player.tsx
 index d649e45..725f903 100644
 --- a/src/routes/Settings/Player/Player.tsx

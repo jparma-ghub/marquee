@@ -1,6 +1,17 @@
 --- /home/claude/svbuild/node_modules/@stremio/stremio-video/src/withHTMLSubtitles/withHTMLSubtitles.js	2026-12-03 11:19:44.089721949 -0500
-+++ node_modules/@stremio/stremio-video/src/withHTMLSubtitles/withHTMLSubtitles.js	2026-12-03 12:05:21.444073042 -0500
-@@ -359,7 +359,12 @@
++++ node_modules/@stremio/stremio-video/src/withHTMLSubtitles/withHTMLSubtitles.js	2026-12-03 12:30:02.895161866 -0500
+@@ -276,6 +276,10 @@
+             renderSubtitles();
+         }
+ 
++        // Marquee: redraw the line on screen straight away when font or outline changes mid-playback
++        if (typeof window !== 'undefined') {
++            window.addEventListener('marquee-subs', function() { forceRender = true; renderSubtitles(); });
++        }
+         function getCurrentTime() {
+             if (videoState.time === null || !isFinite(videoState.time)) {
+                 return null;
+@@ -359,7 +363,12 @@
                  cueNode.style.color = textColor;
                  cueNode.style.backgroundColor = backgroundColor;
                  cueNode.style.fontWeight = bold ? 'bold' : 'normal';
