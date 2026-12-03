@@ -20,28 +20,40 @@ async function getJSON(url, headers = {}) {
   throw new Error('gave up: ' + url.slice(0, 120));
 }
 
-async function award(q, nominees) {
-  const won = `{ ?film p:P166 ?st. ?st ps:P166 wd:${q}. OPTIONAL { ?st pq:P585 ?d } BIND(true AS ?won) }`;
-  const nom = `{ ?film p:P1411 ?st. ?st ps:P1411 wd:${q}. OPTIONAL { ?st pq:P585 ?d } BIND(false AS ?won) }`;
-  const sparql = `SELECT ?imdb ?filmLabel ?year ?won WHERE { ${nominees ? won + ' UNION ' + nom : won} ?film wdt:P345 ?imdb. BIND(YEAR(?d) AS ?year) OPTIONAL { ?film rdfs:label ?filmLabel FILTER(LANG(?filmLabel) = "en") } }`;
+// One award (wd:Q...) or every category of a ceremony (part of wd:Q...). Person nominations count
+// for the film named in "for work". Year: statement date, else the ceremony's date, else release year + 1.
+async function award(q, nominees, allCategories = false) {
+  const target = allCategories ? '?award' : `wd:${q}`;
+  const cats = allCategories ? `?award wdt:${q.startsWith('P31:') ? 'P31' : 'P361'} wd:${q.replace(/^P31:/, '')}.` : '';
+  const won = `{ ?x p:P166 ?st. ?st ps:P166 ${target}. BIND(true AS ?won) }`;
+  const nom = `{ ?x p:P1411 ?st. ?st ps:P1411 ${target}. BIND(false AS ?won) }`;
+  const sparql = `SELECT ?imdb ?filmLabel ?year ?won WHERE { ${cats} ${nominees ? won + ' UNION ' + nom : won}
+    OPTIONAL { ?st pq:P1686 ?work } BIND(COALESCE(?work, ?x) AS ?film)
+    ?film wdt:P345 ?imdb. FILTER(STRSTARTS(?imdb, "tt"))
+    OPTIONAL { ?st pq:P585 ?d } OPTIONAL { ?st pq:P805 ?cer. ?cer wdt:P585 ?cd } OPTIONAL { ?film wdt:P577 ?pub }
+    BIND(COALESCE(YEAR(?d), YEAR(?cd), YEAR(?pub) + 1) AS ?year)
+    OPTIONAL { ?film rdfs:label ?filmLabel FILTER(LANG(?filmLabel) = "en") } }`;
   const r = await getJSON('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(sparql), { Accept: 'application/sparql-results+json' });
   const byId = new Map();
   for (const b of r.results.bindings) {
     const id = b.imdb.value; if (!/^tt\d+$/.test(id)) continue;
     const w = b.won?.value === 'true'; const y = b.year ? +b.year.value : 0; const prev = byId.get(id);
-    byId.set(id, { id, name: b.filmLabel?.value || prev?.name || id, year: y || prev?.year || 0, won: w || prev?.won || false });
+    // A film keeps its earliest ceremony year (release year + 1 guesses can run late).
+    const year = prev?.year && y ? Math.min(prev.year, y) : (y || prev?.year || 0);
+    byId.set(id, { id, name: b.filmLabel?.value || prev?.name || id, year, won: w || prev?.won || false });
   }
   return [...byId.values()].sort((a, b) => b.year - a.year || (b.won - a.won));
 }
 
-const meta = (f, note) => ({ id: f.id, type: 'movie', name: f.name, poster: poster(f.id), posterShape: 'poster', releaseInfo: f.year ? String(f.year) : undefined, description: note });
+// Every title says whether it won or was nominated.
+const meta = (f, note) => ({ id: f.id, type: 'movie', name: `${f.won ? 'Winner' : 'Nominee'} · ${f.name}`, poster: poster(f.id), posterShape: 'poster', releaseInfo: f.year ? String(f.year) : undefined, description: note });
 
 const catalogs = [];   // manifest entries
 const files = {};      // path -> metas
 
-async function awardCatalog(id, name, q, nominees) {
+async function awardCatalog(id, name, q, nominees, allCategories = false) {
   try {
-    const all = await award(q, nominees);
+    const all = await award(q, nominees, allCategories);
     if (!all.length) return;
     if (nominees) {
       const years = [...new Set(all.map(f => f.year).filter(Boolean))].sort((a, b) => b - a).slice(0, 60).map(String);
@@ -52,7 +64,7 @@ async function awardCatalog(id, name, q, nominees) {
       files[`catalog/movie/${id}.json`] = all.filter(f => String(f.year) === full).map(f => meta(f, f.won ? `Winner, ${full}` : `Nominee, ${full}`));
     } else {
       catalogs.push({ type: 'movie', id, name });
-      files[`catalog/movie/${id}.json`] = all.filter(f => f.won).slice(0, 100).map(f => meta(f, f.year ? `Winner, ${f.year}` : 'Winner'));
+      files[`catalog/movie/${id}.json`] = all.slice(0, 200).map(f => meta(f, f.year ? `${f.won ? 'Winner' : 'Nominee'}, ${f.year}` : (f.won ? 'Winner' : 'Nominee')));
     }
     console.log('built', id, all.length);
   } catch (e) { console.warn('skipped', id, e.message); }
@@ -98,13 +110,53 @@ if (TMDB_KEY) {
   await tmdbCatalog('top-movies', 'Top rated movies', 'movie', 'movie/top_rated', 3);
   await tmdbCatalog('top-shows', 'Top rated shows', 'series', 'tv/top_rated', 3);
 }
+await awardCatalog('oscars-all', 'Oscars: Every nominated film', 'Q19020', true, true);
 await awardCatalog('oscars-best-picture', 'Oscars: Best Picture', 'Q102427', true);
 await awardCatalog('oscars-international', 'Oscars: International Feature', 'Q105304', true);
 await awardCatalog('oscars-documentary', 'Oscars: Documentary', 'Q111332', true);
-await awardCatalog('cannes-palme', "Cannes: Palme d'Or", 'Q179808', false);
-await awardCatalog('venice-lion', 'Venice: Golden Lion', 'Q209459', false);
-await awardCatalog('berlin-bear', 'Berlin: Golden Bear', 'Q154590', false);
-await awardCatalog('bafta-film', 'BAFTA: Best Film', 'Q139184', false);
+await awardCatalog('bafta-all', 'BAFTA: Every nominated film', 'P31:Q732997', true, true);
+await awardCatalog('bafta-film', 'BAFTA: Best Film', 'Q139184', true);
+await awardCatalog('cannes-palme', "Cannes: Palme d'Or", 'Q179808', true);
+await awardCatalog('venice-lion', 'Venice: Golden Lion', 'Q209459', true);
+await awardCatalog('berlin-bear', 'Berlin: Golden Bear', 'Q154590', true);
+
+// ---------- release calendar: popular titles arriving on streaming, rent or buy, and new episodes ----------
+if (TMDB_KEY) {
+  try {
+    const day = d => d.toISOString().slice(0, 10);
+    const from = new Date(today); from.setDate(from.getDate() - 35);
+    const to = new Date(today); to.setDate(to.getDate() + 70);
+    const out = [];
+    const movies = await tmdbPages(`discover/movie?region=US&with_release_type=4|5&release_date.gte=${day(from)}&release_date.lte=${day(to)}&sort_by=popularity.desc&with_original_language=en`, 3);
+    for (const m of movies.slice(0, 60)) {
+      try {
+        const [rd, ext] = await Promise.all([getJSON(`https://api.themoviedb.org/3/movie/${m.id}/release_dates?api_key=${TMDB_KEY}`), getJSON(`https://api.themoviedb.org/3/movie/${m.id}/external_ids?api_key=${TMDB_KEY}`)]);
+        if (!ext.imdb_id) continue;
+        const regions = (rd.results || []).filter(r => r.iso_3166_1 === 'CA' || r.iso_3166_1 === 'US');
+        const digital = regions.flatMap(r => r.release_dates).filter(x => x.type === 4).map(x => x.release_date.slice(0, 10)).sort()[0];
+        if (!digital) continue;
+        out.push({ date: digital, type: 'movie', id: ext.imdb_id, name: m.title, poster: m.poster_path ? `https://image.tmdb.org/t/p/w342${m.poster_path}` : poster(ext.imdb_id), label: 'On streaming, rent or buy' });
+      } catch (e) {}
+    }
+    const shows = await tmdbPages(`discover/tv?air_date.gte=${day(from)}&air_date.lte=${day(to)}&sort_by=popularity.desc&watch_region=CA&with_watch_monetization_types=flatrate`, 3);
+    for (const sh of shows.slice(0, 50)) {
+      try {
+        const info = await getJSON(`https://api.themoviedb.org/3/tv/${sh.id}?api_key=${TMDB_KEY}&append_to_response=external_ids`);
+        const imdb = info.external_ids?.imdb_id; if (!imdb) continue;
+        const seasons = [...new Set([info.last_episode_to_air?.season_number, info.next_episode_to_air?.season_number].filter(n => n > 0))];
+        for (const sn of seasons) {
+          const s = await getJSON(`https://api.themoviedb.org/3/tv/${sh.id}/season/${sn}?api_key=${TMDB_KEY}`);
+          for (const ep of s.episodes || []) {
+            if (!ep.air_date || ep.air_date < day(from) || ep.air_date > day(to)) continue;
+            out.push({ date: ep.air_date, type: 'series', id: imdb, name: info.name, poster: info.poster_path ? `https://image.tmdb.org/t/p/w342${info.poster_path}` : poster(imdb), season: sn, episode: ep.episode_number, label: `S${sn} E${ep.episode_number}${ep.name ? ' · ' + ep.name : ''}` });
+          }
+        }
+      } catch (e) {}
+    }
+    files['calendar.json'] = out.sort((a, b) => a.date.localeCompare(b.date));
+    console.log('built calendar', out.length);
+  } catch (e) { console.warn('skipped calendar', e.message); }
+}
 
 const manifest = {
   id: 'community.marquee.collections', version: '1.0.' + Math.floor(Date.now() / 86400000),
@@ -117,6 +169,6 @@ await mkdir(OUT, { recursive: true });
 await writeFile(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 1));
 for (const [p, metas] of Object.entries(files)) {
   await mkdir(path.dirname(path.join(OUT, p)), { recursive: true });
-  await writeFile(path.join(OUT, p), JSON.stringify({ metas }));
+  await writeFile(path.join(OUT, p), JSON.stringify(p === 'calendar.json' ? metas : { metas }));
 }
 console.log(`done: ${catalogs.length} catalogs, ${Object.keys(files).length} files`);
