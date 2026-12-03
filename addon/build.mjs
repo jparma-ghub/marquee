@@ -96,7 +96,8 @@ async function fixRecent(all) {
 }
 
 // Every title says whether it won or was nominated.
-const meta = (f, note, type = 'movie') => ({ id: f.id, type: f.kind || type, name: `${f.won ? 'Winner' : 'Nominee'} · ${f.name}`, poster: f.poster || poster(f.id), posterShape: 'poster', releaseInfo: f.year ? String(f.year) : undefined, description: note });
+// Plain title; the award status goes at the top of the description (the synopsis and IMDb rating are added at the end).
+const meta = (f, note, type = 'movie') => ({ id: f.id, type: f.kind || type, name: f.name, poster: f.poster || poster(f.id), posterShape: 'poster', releaseInfo: f.year ? String(f.year) : undefined, description: note, _award: true });
 
 
 // ---------- Emmys: Wikipedia's category pages have every winner and nominee by year ----------
@@ -182,12 +183,14 @@ async function awardCatalog(id, name, q, nominees, allCategories = false, type =
     await fixRecent(all);
     const PAGE = 100;
     const span = ys => { const a = [...ys].sort((x, y) => x - y); return a.length > 2 ? `${a[0]} to ${a[a.length - 1]}` : a.join(' and '); };
+    const label = name.replace(/ nominated$/, '');
+    const one = (won, y) => `${won ? '🏆 Winner' : 'Nominee'} · ${label}${y ? ` (${y})` : ''}`;
     const tag = f => {
       if (f.years && f.years.size > 1) {
         const wins = [...f.years].filter(([, w]) => w).map(([y]) => y);
-        return (wins.length ? `Won ${span(wins)}. ` : '') + `Nominated ${span(f.years.keys())}.`;
+        return `${wins.length ? '🏆 ' : ''}${label}: ` + (wins.length ? `won ${span(wins)}, ` : '') + `nominated ${span(f.years.keys())}`;
       }
-      return f.year ? `${f.won ? 'Winner' : 'Nominee'}, ${f.year}` : (f.won ? 'Winner' : 'Nominee');
+      return one(f.won, f.year);
     };
     // Default view: the whole history, newest ceremony first, 100 per page (Stremio asks for skip=100, 200...).
     for (let i = 0; i < all.length; i += PAGE) {
@@ -200,7 +203,7 @@ async function awardCatalog(id, name, q, nominees, allCategories = false, type =
     for (const y of years) files[`catalog/${type}/${id}/genre=${y}.json`] = all.filter(f => yearsOf(f).map(String).includes(y))
       .map(f => f.years ? { ...f, won: !!f.years.get(+y), year: +y, years: null } : f)
       .sort((a, b) => b.won - a.won)
-      .map(f => meta(f, f.years === null ? `${f.won ? 'Winner' : 'Nominee'}, ${y}` : tag(f), type));
+      .map(f => meta(f, f.years === null ? one(f.won, y) : tag(f), type));
     console.log('built', id, all.length);
   } catch (e) { console.warn('skipped', id, e.message); keepOld(type, id); }
   await sleep(1500);
@@ -240,6 +243,12 @@ if (TMDB_KEY) {
   // Home page "New movies" / "New series": recent releases people are watching, newest popular first.
   await tmdbCatalog('new-movies', 'New movies', 'movie', `discover/movie?watch_region=CA&with_watch_monetization_types=flatrate|rent|buy&with_release_type=4|5&release_date.gte=${ago(6)}&release_date.lte=${new Date().toISOString().slice(0, 10)}&sort_by=popularity.desc&vote_count.gte=15`, 3);
   await tmdbCatalog('new-shows', 'New series', 'series', `discover/tv?watch_region=CA&with_watch_monetization_types=flatrate&first_air_date.gte=${ago(12)}&sort_by=popularity.desc&vote_count.gte=10`, 3);
+  // British TV
+  await tmdbCatalog('uk-comedy', 'British comedy', 'series', 'discover/tv?with_origin_country=GB&with_genres=35&without_genres=10762,10764&sort_by=popularity.desc&vote_count.gte=30', 3);
+  await tmdbCatalog('uk-drama', 'British drama', 'series', 'discover/tv?with_origin_country=GB&with_genres=18&without_genres=10766,10764,10762&sort_by=popularity.desc&vote_count.gte=30', 3);
+  await tmdbCatalog('uk-miniseries', 'British miniseries', 'series', 'discover/tv?with_origin_country=GB&with_type=2&sort_by=popularity.desc&vote_count.gte=15', 3);
+  await tmdbCatalog('uk-talk', 'British talk shows', 'series', 'discover/tv?with_origin_country=GB&with_genres=10767&sort_by=popularity.desc', 3);
+
   // One "On streaming" list per type, with the service as a filter (instead of 12 separate lists).
   // The filter is required, so these stay off the Home page and live in Discover.
   for (const [type, mt, id] of [['movie', 'movie', 'streaming-movies'], ['series', 'tv', 'streaming-shows']]) {
@@ -332,7 +341,7 @@ if (TMDB_KEY) {
   } catch (e) { console.warn('skipped calendar', e.message); }
 }
 
-const ORDER = [/^(new|trend)-/, /^oscars-all$/, /^oscars-/, /^bafta-all$/, /^bafta-/, /^(cannes|venice|berlin)-/, /^emmys-all$/, /^emmys-/, /^streaming-/, /^genre-/, /^top-/];
+const ORDER = [/^(new|trend)-/, /^oscars-all$/, /^oscars-/, /^bafta-all$/, /^bafta-/, /^(cannes|venice|berlin)-/, /^emmys-all$/, /^emmys-/, /^uk-/, /^streaming-/, /^genre-/, /^top-/];
 const rank = c => { const i = ORDER.findIndex(r => r.test(c.id)); return i < 0 ? ORDER.length : i; };
 catalogs.sort((a, b) => rank(a) - rank(b));
 const manifest = {
@@ -343,6 +352,57 @@ const manifest = {
   behaviorHints: { configurable: false }
 };
 if (!catalogs.length) { console.error('nothing built, leaving the add-on as it was'); process.exit(1); }
+// ---------- Synopsis, IMDb rating, genres and backdrop for every title (from Cinemeta, cached between runs) ----------
+{
+  const cachePath = path.join(OUT, 'meta-cache.json');
+  let cache = {};
+  try { cache = JSON.parse(await readFile(cachePath, 'utf8')); } catch (e) {}
+  const wanted = new Map();
+  for (const [p, metas] of Object.entries(files)) {
+    if (p === 'calendar.json') continue;
+    for (const m of metas) if (/^tt\d+$/.test(m.id) && !cache[m.id]) wanted.set(m.id, m.type);
+  }
+  const ids = [...wanted.entries()];
+  let next = 0, got = 0;
+  const worker = async () => {
+    while (next < ids.length) {
+      const [id, type] = ids[next++];
+      for (const t of [type, type === 'movie' ? 'series' : 'movie']) {
+        try {
+          const r = await getJSON(`https://v3-cinemeta.strem.io/meta/${t}/${id}.json`);
+          const m = r?.meta;
+          if (m && (m.description || m.imdbRating)) {
+            cache[id] = { d: (m.description || '').slice(0, 600), r: m.imdbRating || '', b: m.background || '', g: (m.genres || m.genre || []).slice(0, 4), rt: m.runtime || '' };
+            got++; break;
+          }
+        } catch (e) {}
+      }
+      if (!cache[id]) cache[id] = { d: '', r: '', b: '', g: [], rt: '', miss: Date.now() };
+    }
+  };
+  await Promise.all(Array.from({ length: 12 }, worker));
+  console.log('details', ids.length, 'looked up,', got, 'found');
+  for (const [p, metas] of Object.entries(files)) {
+    if (p === 'calendar.json') continue;
+    for (const m of metas) {
+      const c = cache[m.id];
+      if (c) {
+        if (m._award) m.description = [m.description, c.d].filter(Boolean).join('\n\n');
+        else if (!m.description && c.d) m.description = c.d;
+        if (c.r) m.imdbRating = c.r;
+        if (c.g?.length && !m.genres) m.genres = c.g;
+        if (c.rt && !m.runtime) m.runtime = c.rt;
+        if (c.b && !m.background) m.background = c.b;
+      }
+      delete m._award;
+    }
+  }
+  // Titles Cinemeta didn't know are retried after a week.
+  for (const [k, v] of Object.entries(cache)) if (v.miss && Date.now() - v.miss > 7 * 86400000) delete cache[k];
+  await mkdir(OUT, { recursive: true });
+  await writeFile(cachePath, JSON.stringify(cache));
+}
+
 await mkdir(OUT, { recursive: true });
 await writeFile(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 1));
 for (const [p, metas] of Object.entries(files)) {
