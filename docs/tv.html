@@ -244,6 +244,10 @@ async function getMeta(type, id){
   for (const a of list){ try { const r = await json(`${base(a.transportUrl)}/meta/${type}/${encodeURIComponent(id)}.json`); if (r.meta){ metaCache.set(k, r.meta); return r.meta; } } catch(e){} }
   throw new Error('None of your add-ons could describe this title');
 }
+/* Sharper artwork: Stremio stores small posters, so ask for bigger versions and real backdrops. */
+const isImdb = id => /^tt\d+/.test(id || '');
+const bigPoster = (u) => (u || '').replace('/poster/small/', '/poster/medium/');
+const backdrop = (it, size) => isImdb(it.id) ? `https://images.metahub.space/background/${size}/${it.id.split(':')[0]}/img` : (it.background || bigPoster(it.poster));
 const tmdbImg = (p, s) => p ? `https://image.tmdb.org/t/p/${s}${p}` : '';
 const tmdbItem = (r, mt) => { const m = r.media_type || mt; return { id:'tmdb:'+m+':'+r.id, tmdb:r.id, mediaType:m, type: m === 'tv' ? 'series' : 'movie', name: r.name || r.title, poster: tmdbImg(r.poster_path,'w342'), background: tmdbImg(r.backdrop_path,'w1280') }; };
 async function rowItems(r){
@@ -266,9 +270,10 @@ function continueList(){
 
 /* ---------- cards ---------- */
 function card(it, wide){
-  const img = wide ? (it.background || it.poster) : it.poster;
-  return `<button class="card f ${wide ? 'wide' : ''}" data-open="${esc(it.type)}|${esc(it.id)}" ${it.tmdb ? `data-tmdb="${esc(it.mediaType)}|${esc(it.tmdb)}"` : ''}>
-    <div class="pic">${img ? `<img loading="lazy" src="${esc(img)}" alt="" onerror="this.remove()">` : ''}<div class="ph" style="background:linear-gradient(160deg,#26262c,#3a2a2c)">${img ? '' : esc(it.name)}</div>${it.pct ? `<div class="bar"><i style="width:${it.pct}%"></i></div>` : ''}</div>
+  const img = wide ? (it.background && !isImdb(it.id) ? it.background : backdrop(it, 'medium')) : bigPoster(it.poster);
+  const fallback = wide ? bigPoster(it.poster) : '';
+  return `<button class="card f ${wide ? 'wide' : ''}" data-open="${esc(it.type)}|${esc(it.id)}" data-bg="${esc(it.tmdb ? it.background : backdrop(it, 'large'))}" ${it.tmdb ? `data-tmdb="${esc(it.mediaType)}|${esc(it.tmdb)}"` : ''}>
+    <div class="pic">${img ? `<img loading="lazy" src="${esc(img)}" alt="" onerror="${fallback ? `if(!this.dataset.f){this.dataset.f=1;this.src='${esc(fallback)}'}else this.remove()` : 'this.remove()'}">` : `<div class="ph" style="background:linear-gradient(160deg,#26262c,#3a2a2c)">${esc(it.name)}</div>`}${it.pct ? `<div class="bar"><i style="width:${it.pct}%"></i></div>` : ''}</div>
     <div class="t">${esc(it.sub ? it.sub + ' · ' + it.name : it.name)}</div></button>`;
 }
 function shelf(title, items, wide, note){
@@ -291,21 +296,22 @@ function renderHome(){
   $('#rows').innerHTML = live.map((r,i) => `<div id="row${i}"></div>`).join('') || '<div class="empty">No rows yet. Add some in the control panel.</div>';
   live.forEach(async (r,i) => {
     const box = $('#row'+i); if (!box) return;
-    if (['trending','service','tmdb_list'].includes(r.kind) && !tmdbKey){ box.innerHTML = `<div class="row"><h3>${esc(r.title)}<small>add a free TMDB key in the control panel's Settings</small></h3></div>`; return; }
-    box.innerHTML = `<div class="row"><h3>${esc(r.title)}<small>loading</small></h3></div>`;
+    if (['trending','service','tmdb_list'].includes(r.kind) && !tmdbKey) return;
     const items = await rowItems(r);
     box.innerHTML = shelf(r.title, items, r.kind === 'continue');
     if (!$('#hero .txt') || $('#hero').dataset.empty) { const f = items[0]; if (f && r.kind !== 'continue') renderHero(f, true); }
   });
 }
+function setArt(el, url){ if (!url || !el) return; const im = new Image(); im.onload = () => { if (im.naturalWidth >= 600) el.style.background = `center 25%/cover no-repeat url('${url}')`; }; im.src = url; }
 function renderHero(it, featured){
   if (!it){ $('#hero').dataset.empty = '1'; $('#hero').innerHTML = `<div class="txt"><span class="kicker">Welcome</span><h2>Your Marquee</h2><p>Import from Stremio or add rows in the control panel, then pick something below.</p></div>`; return; }
   delete $('#hero').dataset.empty;
-  const bg = it.background || it.poster;
-  $('#hero').innerHTML = `<div class="art" style="${bg ? `background-image:url('${esc(bg)}')` : 'background:linear-gradient(120deg,#2a1416,#5c1d20)'}"></div><div class="txt">
+  const bg = it.tmdb ? it.background : backdrop(it, 'large');
+  $('#hero').innerHTML = `<div class="art" style="background:linear-gradient(120deg,#16161a,#2a1416)"></div><div class="txt">
     <span class="kicker">${featured ? 'Featured' : 'Continue watching'}</span><h2>${esc(it.name)}</h2>
     ${it.sub ? `<p>${esc(it.sub)}</p>` : ''}${it.pct ? `<div class="bar" style="max-width:320px"><i style="width:${it.pct}%"></i></div>` : ''}
-    <div class="btns"><button class="btn pri f" data-resume="${esc(it.type)}|${esc(it.id)}" ${it.tmdb ? `data-tmdb="${esc(it.mediaType)}|${esc(it.tmdb)}"` : ''}>${featured ? 'Watch' : 'Resume'}</button><button class="btn f" data-open="${esc(it.type)}|${esc(it.id)}" ${it.tmdb ? `data-tmdb="${esc(it.mediaType)}|${esc(it.tmdb)}"` : ''}>Details</button></div></div>`;
+    <div class="btns" data-hero-bg="${esc(bg)}"><button class="btn pri f" data-resume="${esc(it.type)}|${esc(it.id)}" ${it.tmdb ? `data-tmdb="${esc(it.mediaType)}|${esc(it.tmdb)}"` : ''}>${featured ? 'Watch' : 'Resume'}</button><button class="btn f" data-open="${esc(it.type)}|${esc(it.id)}" ${it.tmdb ? `data-tmdb="${esc(it.mediaType)}|${esc(it.tmdb)}"` : ''}>Details</button></div></div>`;
+  setArt($('#hero .art'), bg);
 }
 let libFilter = 'continue';
 function renderLibrary(){
@@ -326,8 +332,8 @@ async function openDetail(type, id, autoplay){
     const rv = li && li.video_id;
     curSeason = rv && rv.split(':').length === 3 ? +rv.split(':')[1] : (seasons.find(s => s > 0) ?? seasons[0]);
     const firstVid = rv || (m.type === 'movie' ? m.id : ((m.videos || []).find(v => v.season === curSeason) || {}).id || m.id);
-    const bg = m.background || m.poster;
-    d.innerHTML = `<div class="dhero"><div class="art" style="${bg ? `background-image:url('${esc(bg)}')` : ''}"></div><div class="txt">
+    const bg = isImdb(m.id) ? backdrop(m, 'large') : (m.background || bigPoster(m.poster));
+    d.innerHTML = `<div class="dhero"><div class="art" style="background:linear-gradient(120deg,#16161a,#2a1416)"></div><div class="txt">
       <h2>${esc(m.name)}</h2>
       <div class="meta">${[m.releaseInfo || m.year, m.runtime, (m.genres || []).slice(0,3).join(', '), m.imdbRating ? 'IMDb '+m.imdbRating : ''].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}</div>
       <p>${esc(m.description || '')}</p>
@@ -335,6 +341,7 @@ async function openDetail(type, id, autoplay){
       <button class="btn f" id="libToggle">${li && li.in_library ? 'In library ✓' : 'Add to library'}</button>
       <button class="btn f" data-close="detail">Back</button></div></div></div>
       ${seasons.length ? `<div class="seasons">${seasons.map(s => `<button class="chip f ${s===curSeason?'on':''}" data-season="${s}">${s === 0 ? 'Specials' : 'Season '+s}</button>`).join('')}</div><div class="eps" id="eps"></div>` : ''}`;
+    setArt(d.querySelector('.art'), bg);
     if (seasons.length) renderEpisodes();
     if (autoplay) openStreams(firstVid); else focusFirst(d);
   } catch(e){ d.innerHTML = `<div class="sh"><h3>Couldn't open this title</h3><p>${esc(e.message)}</p><div class="btns" style="margin-top:16px"><button class="btn f" data-close="detail">Back</button></div></div>`; focusFirst(d); }
@@ -493,9 +500,9 @@ function moveFocus(dir){
     const ok = dir === 'ArrowRight' ? dx > 4 && q2.left >= r.left + 4 : dir === 'ArrowLeft' ? dx < -4 && q2.right <= r.right - 4 : dir === 'ArrowDown' ? dy > 4 && q2.top >= r.top + 4 : dy < -4 && q2.bottom <= r.bottom - 4;
     if (!ok) continue; const score = (dir === 'ArrowRight' || dir === 'ArrowLeft') ? Math.abs(dx) + Math.abs(dy) * 3 : Math.abs(dy) + Math.abs(dx) * 0.6; if (score < bs){ bs = score; best = el; } }
   if (best){ best.focus({ preventScroll:true }); best.scrollIntoView({ block:'nearest', inline:'nearest', behavior:'smooth' }); if (best.closest('#nav') || best.closest('.hero')) window.scrollTo({ top:0, behavior:'smooth' });
-    const c = best.closest('.card'); if (c && !c.classList.contains('wide')) heroFromCard(c); }
+    const c = best.closest('.card'); if (c) heroFromCard(c); }
 }
-let ht; function heroFromCard(c){ clearTimeout(ht); ht = setTimeout(() => { const img = c.querySelector('img'); const name = c.querySelector('.t').textContent; const art = $('#hero .art'); const h = $('#hero h2'); if (view !== 'home' || !art || !h) return; if (img) art.style.backgroundImage = `url('${img.src}')`; h.textContent = name; }, 280); }
+let ht; function heroFromCard(c){ clearTimeout(ht); ht = setTimeout(() => { const name = c.querySelector('.t').textContent; const art = $('#hero .art'); const h = $('#hero h2'); if (view !== 'home' || !art || !h) return; setArt(art, c.dataset.bg); h.textContent = name; }, 280); }
 document.addEventListener('keydown', e => {
   if ($('#player').classList.contains('hide') === false && e.key !== 'Escape') return;
   if (e.key.startsWith('Arrow')){ if (e.target.tagName === 'INPUT' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return; e.preventDefault(); document.body.classList.add('kbd'); moveFocus(e.key); }

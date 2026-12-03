@@ -47,7 +47,7 @@ fun HomeScreen(nav: Nav) {
 
     Box(Modifier.fillMaxSize().background(C.bg)) {
         shown?.let { h ->
-            Img(h.background.ifEmpty { h.poster }, Modifier.fillMaxWidth().height(520.dp), 1280, 720)
+            Img(if (h.tmdbId != 0) h.background else com.janparma.marquee.data.backdropFor(h.id, h.background, h.poster), Modifier.fillMaxWidth().height(520.dp), 1280, 720)
             Box(Modifier.fillMaxWidth().height(520.dp).background(heroScrim))
             Box(Modifier.fillMaxWidth().height(520.dp).background(bottomScrim))
         }
@@ -81,10 +81,7 @@ private fun Shelf(row: HomeRow, nav: Nav, onFocusItem: (Item) -> Unit) {
         if (row.kind != "continue") items = Repo.rowItems(row)
     }
     val list = live ?: items
-    if (Repo.needsTmdb(row)) {
-        SectionTitle(row.title, "add a free TMDB key on the website to fill this row")
-        return
-    }
+    if (Repo.needsTmdb(row)) return
     if (list == null) { SectionTitle(row.title, "loading"); Spacer(Modifier.height(230.dp)); return }
     if (list.isEmpty()) return
     val wide = row.kind == "continue"

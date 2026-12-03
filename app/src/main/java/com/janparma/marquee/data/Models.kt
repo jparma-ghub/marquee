@@ -119,5 +119,11 @@ data class LibItem(
     }
 }
 
+/** Sharper artwork: Stremio stores small posters, so ask for bigger posters and real backdrops. */
+fun bigPoster(u: String) = u.replace("/poster/small/", "/poster/medium/")
+fun backdropFor(id: String, background: String, poster: String, size: String = "large"): String =
+    if (Regex("^tt\\d+").containsMatchIn(id)) "https://images.metahub.space/background/$size/${id.substringBefore(":")}/img"
+    else background.ifEmpty { bigPoster(poster) }
+
 /** Skip segments for one episode, in milliseconds. end = -1 means "until the end of the file". */
 data class Segment(val kind: String, val startMs: Long, val endMs: Long)

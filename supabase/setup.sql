@@ -88,3 +88,7 @@ begin
     end if;
   end loop;
 end $$;
+
+-- Let signed-in users reach the tables (row level security above still limits them to their own rows).
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.settings, public.profiles, public.addons, public.library, public.home_rows to authenticated;

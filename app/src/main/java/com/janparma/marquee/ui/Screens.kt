@@ -94,7 +94,7 @@ fun DetailScreen(nav: Nav, item: Item, autoPlay: Boolean) {
     val myLists = Repo.rows.filter { it.kind == "mylist" }
 
     Box(Modifier.fillMaxSize()) {
-        Img(m.background.ifEmpty { m.poster }, Modifier.fillMaxWidth().height(560.dp), 1280, 720)
+        Img(com.janparma.marquee.data.backdropFor(m.id, m.background, m.poster), Modifier.fillMaxWidth().height(560.dp), 1280, 720)
         Box(Modifier.fillMaxWidth().height(560.dp).background(heroScrim))
         Box(Modifier.fillMaxWidth().height(560.dp).background(bottomScrim))
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 60.dp)) {

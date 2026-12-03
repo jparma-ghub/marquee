@@ -116,7 +116,8 @@ fun Poster(item: Item, wide: Boolean = false, onFocus: () -> Unit = {}, onClick:
     Column(Modifier.width(w)) {
         Tile(onClick, Modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 2f / 3f), radius = 12.dp, onFocus = onFocus, focusedContainer = C.panel2) {
             Box(Modifier.fillMaxSize()) {
-                Img(if (wide) item.background.ifEmpty { item.poster } else item.poster, Modifier.fillMaxSize(), if (wide) 480 else 240, if (wide) 270 else 360)
+                Img(if (wide) (if (item.tmdbId != 0) item.background else com.janparma.marquee.data.backdropFor(item.id, item.background, item.poster, "medium")) else com.janparma.marquee.data.bigPoster(item.poster),
+                    Modifier.fillMaxSize(), if (wide) 480 else 240, if (wide) 270 else 360)
                 if (item.poster.isEmpty() && item.background.isEmpty())
                     Text(item.name, Modifier.align(Alignment.BottomStart).padding(10.dp), fontWeight = FontWeight.Bold, color = C.ink)
                 if (item.progress > 0f) ProgressBar(item.progress, Modifier.align(Alignment.BottomCenter).padding(10.dp).fillMaxWidth())
