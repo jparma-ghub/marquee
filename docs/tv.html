@@ -128,11 +128,18 @@ main{padding-bottom:60px}
 </head>
 <body>
 <style>
-#player{z-index:70;background:#000;display:flex;flex-direction:column}
-#player video{flex:1;width:100%;min-height:0;background:#000}
-#pbar{display:flex;gap:10px;align-items:center;padding:12px max(4vw,16px);background:#0a0a0c;flex-wrap:wrap}
-#pbar .ttl{flex:1;font-weight:700}
-#skip{position:absolute;right:max(4vw,16px);bottom:110px;z-index:2}
+#player{z-index:70;background:#000;overflow:hidden}
+#pv{position:absolute;inset:0}
+#pv video{width:100%;height:100%;object-fit:contain;background:#000}
+#pctl{position:absolute;left:0;right:0;bottom:0;padding:60px max(4vw,16px) 22px;background:linear-gradient(transparent,rgba(0,0,0,.85));display:grid;gap:10px;transition:opacity .3s;z-index:3}
+#player.idle #pctl,#player.idle{cursor:none}#player.idle #pctl{opacity:0}
+#ptitle{font-weight:700;font-size:20px}
+#pseek{width:100%;accent-color:var(--red);padding:0;border:0;background:none}
+.prow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.prow .sp{flex:1}
+.prow select{width:auto;max-width:220px;padding:9px 12px}
+#ptime{font-variant-numeric:tabular-nums;color:#d8d3ca}
+#pmsg{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(10,10,12,.92);padding:18px 22px;border-radius:14px;max-width:min(560px,90vw);text-align:center;z-index:4}
+#skip{position:absolute;right:max(4vw,16px);bottom:150px;z-index:4}
 .note{margin:0 max(4vw,16px);padding:14px 16px;border-radius:12px;background:#2a1d10;color:#ffe2b8;font-size:15px}
 #err{position:fixed;top:80px;left:50%;transform:translateX(-50%);background:#3a1517;color:#ffd7d7;padding:12px 18px;border-radius:12px;z-index:95;max-width:92vw}
 </style>
@@ -192,9 +199,22 @@ main{padding-bottom:60px}
 <section class="layer hide" id="detail"></section>
 <section class="layer hide" id="streams"></section>
 <section class="layer hide" id="player">
-  <video id="vid" controls playsinline crossorigin="anonymous"></video>
+  <div id="pv"></div>
+  <div id="pmsg" class="hide"></div>
   <button class="btn pri f hide" id="skip">Skip intro</button>
-  <div id="pbar"><span class="ttl" id="ptitle"></span><span class="sample" id="pnote"></span><button class="btn f" id="pclose">Close player</button></div>
+  <div id="pctl">
+    <div id="ptitle"></div>
+    <input type="range" id="pseek" min="0" max="1000" value="0" aria-label="Seek">
+    <div class="prow">
+      <button class="btn f" id="pplay">Pause</button>
+      <span id="ptime">0:00 / 0:00</span>
+      <span class="sp"></span>
+      <select id="psub" class="hide" aria-label="Subtitles"></select>
+      <select id="paud" class="hide" aria-label="Audio"></select>
+      <button class="btn f" id="pfull">Fullscreen</button>
+      <button class="btn f" id="pclose">Close</button>
+    </div>
+  </div>
 </section>
 <div id="toast" class="hide" role="status"></div>
 <div id="err" class="hide" role="alert"></div>
@@ -500,18 +520,19 @@ function analyse(s){
   if (!s.url) return { level:'no', badges, tier:tr, msg: s.infoHash ? 'Torrent link, needs a debrid stream' : 'No playable link' };
   if (isCam) return { level:'cam', badges, tier:0, msg:'Recorded in a cinema. Picture and sound will be poor' };
   const notes = []; let level = 'ok';
-  if (f.dts || f.truehd){ level = 'tv'; notes.push(`${f.dts ? 'DTS' : 'TrueHD'} audio has no sound in browsers. The TV app converts it`); }
-  if (f.hevc && !BROWSER.hevc){ level = 'tv'; notes.push('This browser can\'t play HEVC. Try Safari, or use the TV app'); }
+  if (engineURL) return { level:'ok', badges, tier:tr, msg: tr < 2 ? (tr === 1 ? 'Only 720p' : 'Quality not stated, may be low') : 'Plays here with Stremio\'s engine' };
+  if (f.dts || f.truehd){ level = 'tv'; notes.push(`${f.dts ? 'DTS' : 'TrueHD'} audio needs the Stremio app open on this computer (or the TV app)`); }
+  if (f.hevc && !BROWSER.hevc){ level = 'tv'; notes.push('HEVC needs the Stremio app open on this computer (or the TV app)'); }
   if (f.av1 && !BROWSER.av1){ level = 'tv'; notes.push('This browser can\'t play AV1'); }
   if ((f.eac3 || f.ac3) && !BROWSER.eac3 && level === 'ok'){ level = 'maybe'; notes.push('Dolby audio may be silent in this browser'); }
-  if (level === 'ok' && f.mkv) { level = 'maybe'; notes.push('Probably an MKV file, which browsers often refuse. The TV app plays it'); }
+  if (level === 'ok' && f.mkv) { level = 'maybe'; notes.push('Probably MKV. Opening the Stremio app on this computer makes it play for sure'); }
   if (tr < 2) notes.push(tr === 1 ? 'Only 720p' : 'Quality not stated, may be low');
   return { level, badges, tier:tr, msg: notes.join('. ') || 'Should play in this browser' };
 }
-const LV = { ok:['ok','Plays in browser'], maybe:['warn','Might play in browser'], tv:['warn','TV app only'], cam:['bad','Cam quality'], no:['bad','Can\'t play'] };
+const LV = { ok:['ok','Plays here'], maybe:['warn','Might play in this browser'], tv:['warn','Needs the Stremio app open'], cam:['bad','Cam quality'], no:['bad','Can\'t play'] };
 let curStreams = [], curVideo = null;
 async function openStreams(videoId){
-  curVideo = videoId; const L = $('#streams'); L.classList.remove('hide'); L.scrollTop = 0;
+  curVideo = videoId; const L = $('#streams'); L.classList.remove('hide'); L.scrollTop = 0; detectEngine().then(() => curStreams.length && paintStreams());
   const ep = videoId.split(':');
   L.innerHTML = `<div class="sh"><h3>${esc(cur.name)}${ep.length === 3 ? ` · S${esc(ep[1])} E${esc(ep[2])}` : ''}</h3><p id="sstat">Asking your add-ons for streams…</p></div><div class="slist" id="slist"></div><div class="sh"><button class="btn f" data-close="streams">Back</button></div>`;
   focusFirst(L); curStreams = [];
@@ -520,7 +541,7 @@ async function openStreams(videoId){
   let done = 0;
   await Promise.all(list.map(async a => {
     try { const r = await json(`${base(a.transportUrl)}/stream/${cur.type}/${encodeURIComponent(videoId)}.json`); (r.streams || []).forEach(s => curStreams.push({ s, a })); } catch(e){}
-    done++; $('#sstat').textContent = `${curStreams.length} streams from ${done} of ${list.length} add-ons. Green ones play in this browser; the TV app plays the rest.`; paintStreams();
+    done++; $('#sstat').textContent = `${curStreams.length} streams from ${done} of ${list.length} add-ons. ${engineURL ? 'Stremio\'s engine is running, so everything plays.' : 'Open the Stremio app on this computer and every format plays here.'}`; paintStreams();
   }));
 }
 function paintStreams(){
@@ -531,57 +552,125 @@ function paintStreams(){
     <span class="ds">${esc(s.title || s.description || '')}</span><span class="vd ${LV[v.level][0]}">${LV[v.level][1]}: ${esc(v.msg)}</span></button>`).join('');
 }
 
-/* ---------- browser player ---------- */
-const V = $('#vid'); let segs = [], activeSeg = null, saveT = null, playingVid = null;
+/* ---------- player: Stremio's own video player (open source, MIT) ----------
+   If the Stremio app is open on this computer, its streaming engine converts MKV, HEVC, DTS and anything else
+   on the fly, exactly like web.stremio.com. Without it, the browser plays what it can by itself. */
+let SV = null, svState = {}, segs = [], activeSeg = null, saveT = null, playingVid = null, engineURL = null, engineChecked = 0;
+async function detectEngine(){
+  if (Date.now() - engineChecked < 30000) return engineURL;
+  engineChecked = Date.now();
+  try { await fetchTimeout('http://127.0.0.1:11470/settings', 1500); engineURL = 'http://127.0.0.1:11470/'; } catch(e){ engineURL = null; }
+  return engineURL;
+}
+detectEngine();
+function loadPlayerLib(){
+  if (window.StremioVideo) return Promise.resolve();
+  return new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'stremio-video.js'; sc.onload = res; sc.onerror = () => rej(new Error('player failed to load')); document.head.appendChild(sc); });
+}
+const fmt = ms => { const t = Math.max(0, Math.floor((ms || 0) / 1000)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), x = t % 60; return (h ? h + ':' + String(m).padStart(2,'0') : m) + ':' + String(x).padStart(2,'0'); };
+function pmsg(t){ const m = $('#pmsg'); if (!t){ m.classList.add('hide'); return; } m.textContent = t; m.classList.remove('hide'); }
 async function play(i){
   const { s } = curStreams[i]; const v = analyse(s);
-  if (v.level === 'no' || v.level === 'tv'){ toast(v.msg); return; }
+  if (v.level === 'no'){ toast(v.msg); return; }
+  if (v.level === 'tv' && !engineURL){ toast('Open the Stremio app on this computer to play this file here, or watch it in the TV app.'); return; }
   playingVid = curVideo;
-  const li = library.get(cur.id); const start = li && li.video_id === curVideo ? li.position_ms / 1000 : 0;
-  $('#player').classList.remove('hide'); $('#ptitle').textContent = cur.name + (curVideo.split(':').length === 3 ? ` · S${curVideo.split(':')[1]} E${curVideo.split(':')[2]}` : '');
-  $('#pnote').textContent = v.level === 'maybe' ? v.msg : '';
-  V.querySelectorAll('track').forEach(t => t.remove());
-  V.src = s.url; V.currentTime = 0;
-  V.onloadedmetadata = () => { if (start > 5 && start < V.duration - 30) V.currentTime = start; };
-  V.onerror = () => { $('#pnote').textContent = 'This browser can\'t play this file. Pick another stream, or watch it in the TV app.'; };
-  V.play().catch(() => {}); V.focus();
-  segs = []; activeSeg = null;
+  const li = library.get(cur.id); const start = li && li.video_id === curVideo ? li.position_ms : 0;
   const ep = curVideo.split(':');
+  $('#ptitle').textContent = cur.name + (ep.length === 3 ? ` · S${ep[1]} E${ep[2]}` : '');
+  $('#player').classList.remove('hide'); pmsg('Loading…');
+  try { await loadPlayerLib(); } catch(e){ pmsg('The player could not load. Check your connection.'); return; }
+  if (SV){ try { SV.dispatch({ type:'command', commandName:'destroy' }); } catch(e){} }
+  $('#pv').innerHTML = ''; svState = {}; $('#psub').classList.add('hide'); $('#paud').classList.add('hide');
+  SV = new StremioVideo();
+  SV.on('propChanged', (n, val) => { svState[n] = val; onProp(n); });
+  SV.on('propValue', (n, val) => { svState[n] = val; onProp(n); });
+  SV.on('error', e => { if (e.critical !== false) pmsg((e.message || 'Playback error') + (engineURL ? '. Try another stream.' : '. Open the Stremio app on this computer so its engine can convert this file, or pick another stream.')); });
+  SV.on('ended', () => { saveProgress(true); });
+  ['paused','time','duration','buffering','loaded','audioTracks','selectedAudioTrackId','subtitlesTracks','selectedSubtitlesTrackId','extraSubtitlesTracks','selectedExtraSubtitlesTrackId'].forEach(p => SV.dispatch({ type:'observeProp', propName:p }));
+  const subs = await collectSubs();
+  const headers = s.behaviorHints && s.behaviorHints.proxyHeaders;
+  SV.dispatch({ type:'command', commandName:'load', commandArgs: {
+    stream: { url: s.url, subtitles: subs, behaviorHints: headers ? { proxyHeaders: headers } : undefined },
+    streamingServerURL: engineURL || undefined, autoplay: true, time: start > 5000 ? start : 0, platform: 'Web'
+  }}, { containerElement: $('#pv') });
+  segs = []; activeSeg = null;
   if (cur.id.startsWith('tt')){
     fetch(`https://api.theintrodb.org/v4/media?imdb_id=${cur.id}${ep.length === 3 ? `&season=${ep[1]}&episode=${ep[2]}` : ''}`).then(r => r.ok ? r.json() : {}).then(o => {
-      ['intro','recap','credits'].forEach(k => (o[k] || []).forEach(x => segs.push({ k, a:(x.start_ms || 0)/1000, b: x.end_ms == null ? null : x.end_ms/1000 })));
+      ['intro','recap','credits'].forEach(k => (o[k] || []).forEach(x => segs.push({ k, a: x.start_ms || 0, b: x.end_ms == null ? null : x.end_ms })));
     }).catch(() => {});
   }
-  addSubs();
   clearInterval(saveT); saveT = setInterval(saveProgress, 15000);
+  wake();
 }
-async function addSubs(){
-  const lang = (P.prefs && P.prefs.subs && P.prefs.subs.lang) || 'eng';
-  for (const a of addons.filter(a => supports(a,'subtitles',cur.type,curVideo))){
-    try {
-      const r = await json(`${base(a.transportUrl)}/subtitles/${cur.type}/${encodeURIComponent(curVideo)}.json`);
-      const pick = (r.subtitles || []).filter(x => x.lang === lang).slice(0,3);
-      for (const [n, x] of pick.entries()){
-        const txt = await (await fetch(x.url)).text();
-        const vtt = txt.startsWith('WEBVTT') ? txt : 'WEBVTT\n\n' + txt.replace(/\r/g,'').replace(/(\d\d:\d\d:\d\d),(\d\d\d)/g, '$1.$2');
-        const tr = document.createElement('track'); tr.kind = 'subtitles'; tr.label = `${lang} ${n+1}`; tr.srclang = lang.slice(0,2);
-        tr.src = URL.createObjectURL(new Blob([vtt], { type:'text/vtt' })); if (n === 0) tr.default = true; V.appendChild(tr);
-      }
-      if (pick.length) return;
-    } catch(e){}
+async function collectSubs(){
+  const lang = (P.prefs && P.prefs.subs && P.prefs.subs.lang) || 'eng'; const out = [];
+  await Promise.all(addons.filter(a => supports(a,'subtitles',cur.type,curVideo)).map(async a => {
+    try { const r = await fetchTimeout(`${base(a.transportUrl)}/subtitles/${cur.type}/${encodeURIComponent(curVideo)}.json`, 8000);
+      (r.subtitles || []).forEach(x => out.push({ id: String(x.id || x.url), url: x.url, lang: x.lang || 'und', label: (x.lang || 'Subtitles') + ' · ' + a.manifest.name })); } catch(e){}
+  }));
+  out.sort((x, y) => (y.lang === lang) - (x.lang === lang));
+  return out.slice(0, 30);
+}
+let subPicked = false;
+function onProp(n){
+  const st = svState;
+  if (n === 'loaded' && st.loaded) pmsg('');
+  if (n === 'buffering') pmsg(st.buffering && !st.loaded ? 'Loading…' : '');
+  if (n === 'paused') $('#pplay').textContent = st.paused ? 'Play' : 'Pause';
+  if (n === 'time' || n === 'duration'){
+    $('#ptime').textContent = `${fmt(st.time)} / ${fmt(st.duration)}`;
+    if (st.duration > 0 && !seeking) $('#pseek').value = Math.round(st.time / st.duration * 1000);
+    if (n === 'time') checkSegments();
+  }
+  if (n === 'extraSubtitlesTracks' || n === 'subtitlesTracks' || n === 'selectedExtraSubtitlesTrackId' || n === 'selectedSubtitlesTrackId'){
+    const emb = (st.subtitlesTracks || []).map(t => ({ v:'e:'+t.id, l:(t.label || t.lang || 'Track') + ' (in file)' }));
+    const ext = (st.extraSubtitlesTracks || []).map(t => ({ v:'x:'+t.id, l:t.label || t.lang }));
+    const sel = st.selectedExtraSubtitlesTrackId ? 'x:'+st.selectedExtraSubtitlesTrackId : st.selectedSubtitlesTrackId ? 'e:'+st.selectedSubtitlesTrackId : '';
+    $('#psub').classList.toggle('hide', !emb.length && !ext.length);
+    $('#psub').innerHTML = `<option value="">Subtitles off</option>` + emb.concat(ext).map(o => `<option value="${esc(o.v)}" ${o.v === sel ? 'selected' : ''}>${esc(o.l)}</option>`).join('');
+    // Turn on your preferred language once, the first time tracks arrive.
+    const lang = (P.prefs && P.prefs.subs && P.prefs.subs.lang) || 'eng';
+    if (!subPicked && ext.length && (P.prefs?.subs?.on !== false)){ const t = (st.extraSubtitlesTracks || []).find(t => t.lang === lang); if (t){ subPicked = true; SV.dispatch({ type:'setProp', propName:'selectedExtraSubtitlesTrackId', propValue:t.id }); } }
+  }
+  if (n === 'audioTracks' || n === 'selectedAudioTrackId'){
+    const a = st.audioTracks || [];
+    $('#paud').classList.toggle('hide', a.length < 2);
+    $('#paud').innerHTML = a.map(t => `<option value="${esc(t.id)}" ${t.id === st.selectedAudioTrackId ? 'selected' : ''}>${esc(t.label || t.lang || 'Audio')}</option>`).join('');
   }
 }
-V.addEventListener('timeupdate', () => {
-  const t = V.currentTime; const seg = segs.find(s => t >= s.a && t < (s.b ?? V.duration) - 1.5);
+function checkSegments(){
+  const t = svState.time, d = svState.duration; if (!(d > 0)) return;
+  const seg = segs.find(x => t >= x.a && t < (x.b ?? d) - 1500);
   const auto = (P.prefs && P.prefs.autoSkip) || {};
-  if (seg && seg !== activeSeg){ activeSeg = seg; if (auto[seg.k]) { V.currentTime = seg.b ?? V.duration; toast('Skipped ' + seg.k); } else { $('#skip').textContent = seg.k === 'recap' ? 'Skip recap' : seg.k === 'credits' ? 'Skip credits' : 'Skip intro'; $('#skip').classList.remove('hide'); } }
+  if (seg && seg !== activeSeg){ activeSeg = seg;
+    if (auto[seg.k]) { seekTo(seg.b ?? d); toast('Skipped ' + seg.k); }
+    else { $('#skip').textContent = seg.k === 'recap' ? 'Skip recap' : seg.k === 'credits' ? 'Skip credits' : 'Skip intro'; $('#skip').classList.remove('hide'); } }
   if (!seg && activeSeg){ activeSeg = null; $('#skip').classList.add('hide'); }
+}
+const seekTo = ms => SV && SV.dispatch({ type:'setProp', propName:'time', propValue: Math.max(0, Math.round(ms)) });
+let seeking = false;
+$('#pseek').addEventListener('input', () => { seeking = true; if (svState.duration) $('#ptime').textContent = `${fmt($('#pseek').value / 1000 * svState.duration)} / ${fmt(svState.duration)}`; });
+$('#pseek').addEventListener('change', () => { seeking = false; if (svState.duration) seekTo($('#pseek').value / 1000 * svState.duration); });
+$('#pplay').onclick = () => SV && SV.dispatch({ type:'setProp', propName:'paused', propValue: !svState.paused });
+$('#psub').onchange = e => { if (!SV) return; const v = e.target.value; subPicked = true;
+  SV.dispatch({ type:'setProp', propName:'selectedSubtitlesTrackId', propValue: v.startsWith('e:') ? v.slice(2) : null });
+  SV.dispatch({ type:'setProp', propName:'selectedExtraSubtitlesTrackId', propValue: v.startsWith('x:') ? v.slice(2) : null }); };
+$('#paud').onchange = e => SV && SV.dispatch({ type:'setProp', propName:'selectedAudioTrackId', propValue: e.target.value });
+$('#pfull').onclick = () => { const p = $('#player'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else (p.requestFullscreen ? p.requestFullscreen() : Promise.reject()).catch(() => {}); };
+$('#skip').onclick = () => { if (activeSeg) seekTo(activeSeg.b ?? svState.duration); $('#skip').classList.add('hide'); };
+let idleT; function wake(){ $('#player').classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => { if (!svState.paused) $('#player').classList.add('idle'); }, 3500); }
+['mousemove','keydown','click'].forEach(ev => $('#player').addEventListener(ev, wake));
+document.addEventListener('keydown', e => {
+  if ($('#player').classList.contains('hide') || !SV) return;
+  if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
+  if (e.key === ' ' || e.key === 'k'){ e.preventDefault(); $('#pplay').click(); }
+  if (e.key === 'ArrowRight' && e.target === document.body){ seekTo((svState.time || 0) + 10000); }
+  if (e.key === 'ArrowLeft' && e.target === document.body){ seekTo((svState.time || 0) - 10000); }
+  if (e.key === 'f') $('#pfull').click();
 });
-V.addEventListener('pause', saveProgress); V.addEventListener('ended', () => saveProgress(true));
-$('#skip').onclick = () => { if (activeSeg) V.currentTime = activeSeg.b ?? V.duration; $('#skip').classList.add('hide'); };
 async function saveProgress(ended){
-  if (!cur || !playingVid || !(V.duration > 0)) return;
-  const pos = Math.round(V.currentTime * 1000), dur = Math.round(V.duration * 1000);
+  if (!cur || !playingVid || !(svState.duration > 0)) return;
+  const pos = Math.round(svState.time || 0), dur = Math.round(svState.duration);
   const done = ended === true || pos / dur > 0.92; const old = library.get(cur.id) || {};
   const watched = new Set(old.watched || []); if (done) watched.add(playingVid);
   const rec = { profile_id:P.id, item_id:cur.id, type:cur.type, name:cur.name, poster:cur.poster || '', background:cur.background || '', in_library: !!old.in_library,
@@ -589,7 +678,14 @@ async function saveProgress(ended){
   library.set(cur.id, rec);
   try { await q(sb.from('library').upsert(rec, { onConflict:'profile_id,item_id' })); } catch(e){ fail('save your progress', e); }
 }
-function closePlayer(){ saveProgress(); clearInterval(saveT); V.pause(); V.removeAttribute('src'); V.load(); $('#player').classList.add('hide'); $('#skip').classList.add('hide'); if (!$('#detail').classList.contains('hide') && $('#eps')) renderEpisodes(); focusFirst(scope()); }
+function closePlayer(){
+  saveProgress(); clearInterval(saveT);
+  if (SV){ try { SV.dispatch({ type:'command', commandName:'destroy' }); } catch(e){} SV = null; }
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  $('#pv').innerHTML = ''; pmsg(''); subPicked = false;
+  $('#player').classList.add('hide'); $('#skip').classList.add('hide');
+  if (!$('#detail').classList.contains('hide') && $('#eps')) renderEpisodes(); focusFirst(scope());
+}
 $('#pclose').onclick = closePlayer;
 
 /* ---------- events ---------- */
