@@ -30,7 +30,8 @@ jobs:
       - name: Publish APK to the website (for the TV's Downloader app)
         run: |
           cp app/build/outputs/apk/release/*.apk docs/Marquee-TV.apk
+          printf '{"versionCode": %d, "versionName": "1.%d", "url": "https://jparma-ghub.github.io/marquee/Marquee-TV.apk", "notes": "%s"}\n' $((100 + GITHUB_RUN_NUMBER)) "$GITHUB_RUN_NUMBER" "$(git log -1 --pretty=%s | head -c 140 | tr -d '\"')" > docs/tv-version.json
           git config user.name "Marquee bot"
           git config user.email "actions@users.noreply.github.com"
-          git add docs/Marquee-TV.apk
+          git add docs/Marquee-TV.apk docs/tv-version.json
           git commit -m "Publish Marquee TV APK" && git pull --rebase origin main && git push || true

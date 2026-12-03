@@ -229,7 +229,7 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         if (openExternal(if (pos > 0) pos else cfg.optLong("startMs", 0L))) return
-        finishWithResult("NO_DECODER: This TV can't decode this file. Install Just Player (free on the Play Store) and Marquee will use it for files like this, or pick a copy that says x264 or AVC.")
+        finishWithResult("NO_DECODER: This TV can't decode this file. Install VLC (free on the Play Store) and Marquee will use it for files like this, or pick a copy that says x264 or AVC.")
     }
 
     private fun friendly(e: PlaybackException): String = when (e.errorCode) {
@@ -238,7 +238,7 @@ class PlayerActivity : ComponentActivity() {
         else -> "${e.errorCodeName}: ${e.message ?: ""}"
     }
 
-    // ---- Backup players: Just Player, then VLC. Both report where you stopped. ----
+    // ---- Backup players: VLC (can decode in software), then Just Player. Both report where you stopped. ----
     private var externalStartMs = 0L
     private val externalLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { res ->
         val x = res.data
@@ -259,11 +259,11 @@ class PlayerActivity : ComponentActivity() {
         val uri = Uri.parse(cfg.optString("url"))
         val title = cfg.optString("title")
         val intent = when {
-            installed("com.brouken.player") -> Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").setPackage("com.brouken.player")
-                .putExtra("title", title).putExtra("position", posMs.toInt()).putExtra("return_result", true)
             installed("org.videolan.vlc") -> Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").setPackage("org.videolan.vlc")
                 .setClassName("org.videolan.vlc", "org.videolan.vlc.gui.video.VideoPlayerActivity")
                 .putExtra("title", title).putExtra("position", posMs).putExtra("from_start", false)
+            installed("com.brouken.player") -> Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").setPackage("com.brouken.player")
+                .putExtra("title", title).putExtra("position", posMs.toInt()).putExtra("return_result", true)
             else -> return false
         }
         return try {

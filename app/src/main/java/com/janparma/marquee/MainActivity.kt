@@ -53,6 +53,9 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun version(): String = BuildConfig.VERSION_NAME
+
+        @JavascriptInterface
+        fun checkForUpdate() { runOnUiThread { Updater.check(this@MainActivity, manual = true) } }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -97,6 +100,7 @@ class MainActivity : ComponentActivity() {
         setContentView(web, ViewGroup.LayoutParams(-1, -1))
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(HOME)
         web.requestFocus()
+        web.postDelayed({ Updater.check(this) }, 6000)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = goBack()

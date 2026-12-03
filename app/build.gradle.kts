@@ -11,8 +11,10 @@ android {
         applicationId = "com.janparma.marquee"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.1"
+        // Each GitHub build gets a higher number so the in-app updater can spot it.
+        val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+        versionCode = 100 + run
+        versionName = "1.$run"
     }
 
     buildTypes {
@@ -35,6 +37,7 @@ val media3 = "1.6.1"
 dependencies {
     implementation("androidx.activity:activity-ktx:1.9.2")
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.core:core-ktx:1.13.1")
 
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
