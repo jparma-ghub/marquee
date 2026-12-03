@@ -1,0 +1,85 @@
+diff --git a/manifest.json b/manifest.json
+index 66a9bbc..734b8aa 100644
+--- a/manifest.json
++++ b/manifest.json
+@@ -1,9 +1,9 @@
+ {
+-    "name": "Stremio Web",
+-    "short_name": "Stremio",
++    "name": "Marquee",
++    "short_name": "Marquee",
+     "description": "Freedom To Stream",
+-    "background_color": "#0c0b11",
+-    "theme_color": "#2a2843",
++    "background_color": "#0a0a0c",
++    "theme_color": "#0a0a0c",
+     "orientation": "any",
+     "display": "standalone",
+     "display_override": ["standalone"],
+@@ -71,14 +71,14 @@
+             "sizes": "1440x900",
+             "type": "image/webp",
+             "form_factor": "wide",
+-            "label": "Homescreen of Stremio"
++            "label": "Homescreen of Marquee"
+         },
+         {
+             "src": "screenshots/board_narrow.webp",
+             "sizes": "414x896",
+             "type": "image/webp",
+             "form_factor": "narrow",
+-            "label": "Homescreen of Stremio"
++            "label": "Homescreen of Marquee"
+         }
+     ]
+ }
+\ No newline at end of file
+diff --git a/src/index.html b/src/index.html
+index 409fd43..27f742a 100644
+--- a/src/index.html
++++ b/src/index.html
+@@ -7,8 +7,8 @@
+     <meta name="mobile-web-app-capable" content="yes">
+     <meta name="apple-mobile-web-app-capable" content="yes">
+     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+-    <meta name="apple-mobile-web-app-title" content="Stremio">
+-    <meta name="theme-color" content="#2a2843">
++    <meta name="apple-mobile-web-app-title" content="Marquee">
++    <meta name="theme-color" content="#0a0a0c">
+     <link rel="icon" type="image/x-icon" href="<%= htmlWebpackPlugin.options.faviconsPath %>/favicon.ico">
+     <link rel="apple-touch-icon" href="<%= htmlWebpackPlugin.options.imagesPath %>/icon_196x196.png">
+     <link rel="apple-touch-startup-image" href="<%= htmlWebpackPlugin.options.imagesPath %>/splash/apple-splash-2064-2752.jpg" media="(device-width: 1032px) and (device-height: 1376px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+@@ -58,7 +58,32 @@
+     <link rel="apple-touch-startup-image" href="<%= htmlWebpackPlugin.options.imagesPath %>/splash/apple-splash-640-1136.jpg" media="(device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+     <link rel="apple-touch-startup-image" href="<%= htmlWebpackPlugin.options.imagesPath %>/splash/apple-splash-1136-640.jpg" media="(device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+     <link rel="manifest" href="manifest.json" />
+-    <title>Stremio - Freedom to Stream</title>
++    <title>Marquee</title>
++    <link rel="preconnect" href="https://fonts.googleapis.com">
++    <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
++    <style>
++        /* Marquee skin: night-at-the-theatre palette over Stremio's interface */
++        :root {
++            --background-color-primary: #0a0a0c !important;
++            --background-color-secondary: #1a1012 !important;
++            --foreground-color-primary: rgba(243, 239, 231, 0.94) !important;
++            --foreground-color-secondary: #a19d95 !important;
++            --surface-background-color: rgba(255, 255, 255, 0.055) !important;
++            --overlay-background-color: rgba(10, 10, 12, 0.7) !important;
++            --modal-background-color: #16161a !important;
++            --drop-shadow-color: #050506 !important;
++            --accent-background-color: #e5383b !important;
++            --accent-foreground-color: #fff8f0 !important;
++            --action-background-color: #e5383b !important;
++            --action-foreground-color: #fff8f0 !important;
++            --notice-color: #f2c14e !important;
++            --success-color: #5bd38b !important;
++        }
++        html, body, button, input, select, textarea, label, div, span, a, p, h1, h2, h3, h4 {
++            font-family: 'Figtree', 'PlusJakartaSans', 'Arial', 'Helvetica', 'TwemojiFlags', sans-serif !important;
++        }
++        body { background: #0a0a0c !important; }
++    </style>
+     <%= htmlWebpackPlugin.tags.headTags %>
+ </head>
+ 

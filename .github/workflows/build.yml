@@ -2,6 +2,7 @@ name: Build Marquee APK
 
 on:
   push:
+    paths: ["app/**", "*.gradle.kts", "gradle.properties", ".github/workflows/build.yml"]
   workflow_dispatch:
 
 jobs:
