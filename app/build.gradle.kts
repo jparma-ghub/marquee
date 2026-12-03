@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.janparma.marquee"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.janparma.marquee"
@@ -31,7 +31,7 @@ android {
     lint { abortOnError = false }
 }
 
-val media3 = "1.4.1"
+val media3 = "1.6.1"
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.09.03"))
@@ -49,5 +49,5 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     // FFmpeg audio decoder (DTS, DTS-HD, TrueHD...) prebuilt by the Jellyfin project on Maven Central.
-    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:$media3+1")
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:$media3+2")
 }
