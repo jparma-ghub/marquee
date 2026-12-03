@@ -63,7 +63,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
-        WebView.setWebContentsDebuggingEnabled(true)
 
         web = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0a0a0c"))
@@ -97,6 +96,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // Keep the page's renderer at top priority so button presses are handled right away.
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        web.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         setContentView(web, ViewGroup.LayoutParams(-1, -1))
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(HOME)
         web.requestFocus()
