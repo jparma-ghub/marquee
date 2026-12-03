@@ -68,9 +68,23 @@ fun HomeScreen(nav: Nav) {
                     }
                 }
             }
-            items(Repo.rows.filter { it.enabled }, key = { it.id }) { r ->
-                Shelf(r, nav) { hero = it }
+            items(Repo.homeSections(), key = { it.id }) { sec ->
+                Section(sec, nav) { hero = it }
             }
+        }
+    }
+}
+
+@Composable
+private fun Section(sec: Repo.Section, nav: Nav, onFocusItem: (Item) -> Unit) {
+    var items by remember(sec.id) { mutableStateOf(if (sec.raw) null else Repo.rowCache["home/${sec.id}"]) }
+    LaunchedEffect(sec.id, Repo.addons, Repo.tmdbKey, Repo.library.size) { items = Repo.sectionItems(sec) }
+    val list = items ?: return
+    if (list.isEmpty()) return
+    SectionTitle(sec.title)
+    LazyRow(contentPadding = PaddingValues(horizontal = 48.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        items(list.distinctBy { it.id }, key = { it.id }) { x ->
+            Poster(x, wide = sec.wide, onFocus = { onFocusItem(x) }) { nav.go(Screen.Detail(x, autoPlay = sec.id == "continue")) }
         }
     }
 }
@@ -101,10 +115,11 @@ private fun Shelf(row: HomeRow, nav: Nav, onFocusItem: (Item) -> Unit) {
 fun TopBar(nav: Nav, current: String) {
     Row(Modifier.fillMaxWidth().padding(start = 48.dp, end = 48.dp, top = 22.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Marquee", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = C.ink, modifier = Modifier.padding(end = 18.dp))
-        listOf("home" to "Home", "library" to "Library", "search" to "Search", "settings" to "Settings").forEach { (k, label) ->
+        listOf("home" to "Home", "browse" to "Browse", "library" to "Library", "search" to "Search", "settings" to "Settings").forEach { (k, label) ->
             Chip(label, k == current) {
                 when (k) {
                     "home" -> nav.root(Screen.Home)
+                    "browse" -> nav.root(Screen.Browse)
                     "library" -> nav.root(Screen.Library)
                     "search" -> nav.root(Screen.Search)
                     "settings" -> nav.root(Screen.Settings)

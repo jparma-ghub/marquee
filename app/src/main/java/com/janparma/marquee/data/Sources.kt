@@ -120,6 +120,31 @@ object Tmdb {
             release = o.str("release_date").ifEmpty { o.str("first_air_date") })
     }
 
+    suspend fun get(key: String, path: String): JSONObject =
+        Net.obj("$API/$path${if (path.contains("?")) "&" else "?"}api_key=${enc(key)}")
+
+    suspend fun pages(key: String, path: String, n: Int): List<JSONObject> =
+        (1..n).flatMap { p -> get(key, "$path${if (path.contains("?")) "&" else "?"}page=$p").optJSONArray("results")?.objects() ?: emptyList() }
+
+    fun item(o: JSONObject, mt: String) = toItem(o, mt)
+
+    /** "Because you watched": TMDB recommendations for your most recent titles, mixed together. */
+    suspend fun recommended(key: String, recent: List<LibItem>, exclude: Set<String>): List<Item> = coroutineScope {
+        val lists = recent.filter { it.itemId.startsWith("tt") }.take(6).map { li ->
+            async {
+                try {
+                    val f = get(key, "find/${li.itemId}?external_source=imdb_id")
+                    val hit = (if (li.type == "series") f.optJSONArray("tv_results") else f.optJSONArray("movie_results"))?.optJSONObject(0) ?: return@async emptyList<Item>()
+                    val mt = if (li.type == "series") "tv" else "movie"
+                    get(key, "$mt/${hit.optInt("id")}/recommendations").optJSONArray("results")?.objects()?.take(8)?.map { toItem(it, mt) } ?: emptyList()
+                } catch (e: Exception) { emptyList() }
+            }
+        }.awaitAll()
+        val seen = HashSet(exclude); val out = mutableListOf<Item>()
+        for (i in 0 until 8) for (l in lists) l.getOrNull(i)?.let { if (seen.add(it.id)) out += it }
+        out
+    }
+
     suspend fun trending(key: String) = Net.obj("$API/trending/all/week?api_key=${enc(key)}")
         .optJSONArray("results")?.objects()?.filter { it.str("media_type") != "person" }?.map { toItem(it, "movie") } ?: emptyList()
 
@@ -201,6 +226,35 @@ object Availability {
             val r = check(addons, item.type, id)
             if (r.state == State.GOOD) item.copy(badge = TIER[r.best]) else null
         } catch (e: Exception) { null }
+    }
+}
+
+/** Award winners and nominees from Wikidata (free, kept up to date by the Wikipedia community), with IMDb ids. */
+object Awards {
+    const val BEST_PICTURE = "Q102427"; const val INTERNATIONAL = "Q105304"; const val DOCUMENTARY = "Q111332"
+    const val PALME = "Q179808"; const val LION = "Q209459"; const val BEAR = "Q154590"; const val BAFTA = "Q139184"
+    data class Film(val id: String, val name: String, val year: Int, val won: Boolean)
+    private val cache = HashMap<String, Pair<Long, List<Film>>>()
+
+    suspend fun list(q: String, nominees: Boolean): List<Film> {
+        val key = q + nominees
+        cache[key]?.let { if (System.currentTimeMillis() - it.first < 24 * 3_600_000L) return it.second }
+        val won = "{ ?film p:P166 ?st. ?st ps:P166 wd:$q. OPTIONAL { ?st pq:P585 ?d } BIND(true AS ?won) }"
+        val nom = "{ ?film p:P1411 ?st. ?st ps:P1411 wd:$q. OPTIONAL { ?st pq:P585 ?d } BIND(false AS ?won) }"
+        val sparql = "SELECT ?imdb ?filmLabel ?year ?won WHERE { ${if (nominees) "$won UNION $nom" else won} ?film wdt:P345 ?imdb. BIND(YEAR(?d) AS ?year) SERVICE wikibase:label { bd:serviceParam wikibase:language \"en\". } }"
+        val r = Net.obj("https://query.wikidata.org/sparql?format=json&query=${enc(sparql)}", headers = mapOf("Accept" to "application/sparql-results+json"))
+        val byId = LinkedHashMap<String, Film>()
+        r.optJSONObject("results")?.optJSONArray("bindings")?.objects()?.forEach { b ->
+            val id = b.optJSONObject("imdb")?.str("value") ?: return@forEach
+            if (!Regex("^tt\\d+$").matches(id)) return@forEach
+            val w = b.optJSONObject("won")?.str("value") == "true"
+            val y = b.optJSONObject("year")?.str("value")?.toIntOrNull() ?: 0
+            val prev = byId[id]
+            byId[id] = Film(id, b.optJSONObject("filmLabel")?.str("value") ?: id, if (y != 0) y else prev?.year ?: 0, w || prev?.won == true)
+        }
+        val out = byId.values.sortedWith(compareByDescending<Film> { it.year }.thenByDescending { it.won })
+        cache[key] = System.currentTimeMillis() to out
+        return out
     }
 }
 

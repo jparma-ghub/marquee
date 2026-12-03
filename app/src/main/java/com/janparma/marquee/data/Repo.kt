@@ -142,6 +142,72 @@ object Repo {
         return shown
     }
 
+    // ---------- home: continue, trending, recommended ----------
+    data class Section(val id: String, val title: String, val wide: Boolean = false, val raw: Boolean = false, val load: suspend () -> List<Item>)
+
+    private suspend fun cinemetaTop(type: String) = try { Addons.catalog(Addon(CINEMETA, JSONObject()), type, "top") } catch (e: Exception) { emptyList() }
+
+    fun homeSections(): List<Section> = listOf(
+        Section("continue", "Continue watching", wide = true, raw = true) { continueWatching() },
+        Section("trend", "Trending this week") { if (tmdbKey.isEmpty()) emptyList() else Tmdb.trending(tmdbKey) },
+        Section("tmov", "Trending movies") { if (tmdbKey.isEmpty()) cinemetaTop("movie") else Tmdb.get(tmdbKey, "trending/movie/week").optJSONArray("results")?.objects()?.map { Tmdb.item(it, "movie") } ?: emptyList() },
+        Section("ttv", "Trending shows") { if (tmdbKey.isEmpty()) cinemetaTop("series") else Tmdb.get(tmdbKey, "trending/tv/week").optJSONArray("results")?.objects()?.map { Tmdb.item(it, "tv") } ?: emptyList() },
+        Section("rec", "Recommended for you") {
+            if (tmdbKey.isEmpty()) emptyList() else Tmdb.recommended(tmdbKey, library.values.filter { it.lastWatched != null }.sortedByDescending { it.lastWatched }, library.keys.toSet())
+        }
+    )
+
+    /** Loads a section and keeps only titles available in 1080p or better. Cached so Home is instant next time. */
+    suspend fun sectionItems(s: Section): List<Item> {
+        if (s.raw) return s.load()
+        rowCache["home/${s.id}"]?.let { return it }
+        val items = try { s.load() } catch (e: Exception) { emptyList() }
+        val ok = coroutineScope { items.take(30).map { async { Availability.filter(addons, tmdbKey, it) } }.awaitAll().filterNotNull() }
+        rowCache["home/${s.id}"] = ok
+        return ok
+    }
+
+    // ---------- browse: categories on the left ----------
+    data class Category(val id: String, val title: String, val sub: String, val award: String = "", val nominees: Boolean = false, val raw: Boolean = false, val load: (suspend () -> List<Item>)? = null)
+    data class Group(val name: String, val items: List<Category>)
+
+    private suspend fun mixed(path: (String) -> String, n: Int): List<Item> = coroutineScope {
+        val tv = async { Tmdb.pages(tmdbKey, path("tv"), n).map { Tmdb.item(it, "tv") } }
+        val mv = async { Tmdb.pages(tmdbKey, path("movie"), n).map { Tmdb.item(it, "movie") } }
+        val a = tv.await(); val b = mv.await()
+        (0 until maxOf(a.size, b.size)).flatMap { listOfNotNull(a.getOrNull(it), b.getOrNull(it)) }
+    }
+
+    fun categories(): List<Group> {
+        val g = mutableListOf(Group("Awards", listOf(
+            Category("osc-bp", "Oscars: Best Picture", "Winners and nominees, by ceremony year", Awards.BEST_PICTURE, nominees = true),
+            Category("osc-int", "Oscars: International Feature", "Winners and nominees, by ceremony year", Awards.INTERNATIONAL, nominees = true),
+            Category("osc-doc", "Oscars: Documentary", "Winners and nominees", Awards.DOCUMENTARY, nominees = true),
+            Category("palme", "Cannes: Palme d'Or", "Every winner of the top prize at Cannes", Awards.PALME),
+            Category("lion", "Venice: Golden Lion", "Every winner of the top prize at Venice", Awards.LION),
+            Category("bear", "Berlin: Golden Bear", "Every winner of the top prize at Berlin", Awards.BEAR),
+            Category("bafta", "BAFTA: Best Film", "British Academy winners", Awards.BAFTA)
+        )))
+        if (tmdbKey.isNotEmpty()) {
+            g += Group("Critics' picks", listOf(
+                Category("top-mov", "Top rated movies", "Highest rated of all time") { Tmdb.pages(tmdbKey, "movie/top_rated", 3).map { Tmdb.item(it, "movie") } },
+                Category("top-int", "Top rated international films", "Highest rated films not in English") {
+                    Tmdb.pages(tmdbKey, "discover/movie?sort_by=vote_average.desc&vote_count.gte=800", 6).filter { it.str("original_language") != "en" }.map { Tmdb.item(it, "movie") }
+                },
+                Category("top-tv", "Top rated shows", "Highest rated series of all time") { Tmdb.pages(tmdbKey, "tv/top_rated", 3).map { Tmdb.item(it, "tv") } }
+            ))
+            g += Group("Streaming services", listOf(8 to "Netflix", 337 to "Disney+", 350 to "Apple TV+", 119 to "Prime Video", 531 to "Paramount+", 230 to "Crave", 1899 to "Max").map { (id, n) ->
+                Category("svc-$id", n, "Popular on $n in Canada") { mixed({ mt -> "discover/$mt?with_watch_providers=$id&watch_region=CA&sort_by=popularity.desc" }, 2) }
+            })
+            g += Group("Genres", listOf(28 to "Action", 35 to "Comedy", 18 to "Drama", 80 to "Crime", 53 to "Thriller", 27 to "Horror", 878 to "Sci-fi", 10749 to "Romance", 16 to "Animation", 99 to "Documentary").map { (id, n) ->
+                Category("gen-$id", n, "Popular, well-reviewed ${n.lowercase()} movies") { Tmdb.pages(tmdbKey, "discover/movie?with_genres=$id&sort_by=popularity.desc&vote_count.gte=300", 3).map { Tmdb.item(it, "movie") } }
+            })
+        }
+        val mine = rows.filter { it.kind !in listOf("continue", "trending") && !(needsTmdb(it)) }
+        if (mine.isNotEmpty()) g += Group("Your lists", mine.map { r -> Category("row-${r.id}", r.title, "Added in the control panel", raw = r.kind == "mylist") { rowItems(r) } })
+        return g
+    }
+
     fun needsTmdb(r: HomeRow) = r.kind in listOf("trending", "service", "tmdb_list") && tmdbKey.isEmpty()
 
     // ---------- details ----------

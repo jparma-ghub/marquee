@@ -68,6 +68,7 @@ sealed class Screen {
     data object Profiles : Screen()
     data object Home : Screen()
     data object Library : Screen()
+    data object Browse : Screen()
     data object Search : Screen()
     data object Settings : Screen()
     data class Detail(val item: Item, val autoPlay: Boolean = false) : Screen()
@@ -129,6 +130,7 @@ class MainActivity : ComponentActivity() {
                 Screen.Profiles -> ProfilesScreen()
                 Screen.Home -> HomeScreen(nav)
                 Screen.Library -> LibraryScreen(nav)
+                Screen.Browse -> com.janparma.marquee.ui.BrowseScreen(nav)
                 Screen.Search -> SearchScreen(nav)
                 Screen.Settings -> SettingsScreen(nav) { Supa.signOut(); nav.root(Screen.Auth) }
                 is Screen.Detail -> DetailScreen(nav, s.item, s.autoPlay)
