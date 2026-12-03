@@ -64,6 +64,7 @@ class PlayerActivity : ComponentActivity() {
     private var attempts = 0
     private var resumeAt = -1L
     private var videoMime: String? = null
+    private var firstFrame = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -178,6 +179,7 @@ class PlayerActivity : ComponentActivity() {
             override fun onPlayerError(error: PlaybackException) {
                 handleError(error)
             }
+            override fun onRenderedFirstFrame() { firstFrame = true }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) { ended = true; nextRequested = hasNext && autoSkip.optBoolean("credits"); finishWithResult(null) }
             }
@@ -187,6 +189,12 @@ class PlayerActivity : ComponentActivity() {
         player.prepare()
         player.playWhenReady = true
         if (attempts == 0) toastText(cfg.optString("title"))
+        // Sound but no picture after 10 seconds means the TV's decoder silently failed: switch to VLC (as Stremio does).
+        ui.postDelayed({
+            if (!finished && !firstFrame && player.videoFormat != null && player.isPlaying) {
+                openVlcEngine(player.currentPosition)
+            }
+        }, 10_000)
     }
 
     private fun failedDecoder(error: Throwable): String? {
@@ -216,20 +224,27 @@ class PlayerActivity : ComponentActivity() {
             PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
         )
         if (!decoding) { finishWithResult(friendly(error)); return }
-        videoMime = videoMime ?: player.videoFormat?.sampleMimeType
+        // Like Stremio on Android TV: when the TV's decoder refuses the file, switch to the VLC engine,
+        // which can decode it in software. Same skips and progress; you keep your place.
         val pos = player.currentPosition
-        failedDecoder(error)?.let { badDecoders += it }
-        attempts++
-        if (attempts <= 4 && videoDecodersLeft().isNotEmpty()) {
-            resumeAt = if (pos > 0) pos else cfg.optLong("startMs", 0L)
-            toastText("Trying another decoder…")
-            player.release()
-            startPlayer()
-            applySubtitleStyle()
-            return
-        }
-        if (openExternal(if (pos > 0) pos else cfg.optLong("startMs", 0L))) return
-        finishWithResult("NO_DECODER: This TV can't decode this file. Install VLC (free on the Play Store) and Marquee will use it for files like this, or pick a copy that says x264 or AVC.")
+        openVlcEngine(if (pos > 0) pos else cfg.optLong("startMs", 0L))
+    }
+
+    private val vlcLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { res ->
+        val json = res.data?.getStringExtra("result")
+        val err = json?.let { JSONObject(it).optString("error") }.orEmpty()
+        // If even VLC couldn't play it, try an installed player app before giving up.
+        if (err.isNotEmpty() && openExternal(cfg.optLong("startMs", 0L))) return@registerForActivityResult
+        finished = true
+        setResult(Activity.RESULT_OK, Intent().putExtra("result", json ?: JSONObject().put("positionMs", 0).put("durationMs", 0).put("ended", false).toString()))
+        finish()
+    }
+
+    private fun openVlcEngine(posMs: Long) {
+        finished = true
+        try { player.release() } catch (e: Exception) {}
+        val next = JSONObject(cfg.toString()).put("startMs", posMs)
+        vlcLauncher.launch(Intent(this, VlcPlayerActivity::class.java).putExtra("cfg", next.toString()))
     }
 
     private fun friendly(e: PlaybackException): String = when (e.errorCode) {

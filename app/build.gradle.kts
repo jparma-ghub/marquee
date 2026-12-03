@@ -15,6 +15,8 @@ android {
         val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
         versionCode = 100 + run
         versionName = "1.$run"
+        // TVs are ARM; leaving out x86 keeps the download smaller.
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
 
     // One permanent signing key (kept in GitHub secrets, never in the repo), so each new build installs
@@ -53,6 +55,8 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.2")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.core:core-ktx:1.13.1")
+    // VLC engine: the backup player for files the TV's own decoder refuses (as Stremio does on Android TV).
+    implementation("org.videolan.android:libvlc-all:3.6.0")
 
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
