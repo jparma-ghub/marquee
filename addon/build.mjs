@@ -236,6 +236,9 @@ const GENRES = [[28, 'Action'], [35, 'Comedy'], [18, 'Drama'], [80, 'Crime'], [5
 if (TMDB_KEY) {
   await tmdbCatalog('trend-movies', 'Trending movies', 'movie', `discover/movie?watch_region=CA&with_watch_monetization_types=flatrate|rent|buy&sort_by=popularity.desc&vote_count.gte=50&primary_release_date.gte=${ago(18)}`, 3);
   await tmdbCatalog('trend-shows', 'Trending shows', 'series', 'trending/tv/week', 3);
+  // Home page "New movies" / "New series": recent releases people are watching, newest popular first.
+  await tmdbCatalog('new-movies', 'New movies', 'movie', `discover/movie?watch_region=CA&with_watch_monetization_types=flatrate|rent|buy&with_release_type=4|5&release_date.gte=${ago(6)}&release_date.lte=${new Date().toISOString().slice(0, 10)}&sort_by=popularity.desc&vote_count.gte=15`, 3);
+  await tmdbCatalog('new-shows', 'New series', 'series', `discover/tv?watch_region=CA&with_watch_monetization_types=flatrate&first_air_date.gte=${ago(12)}&sort_by=popularity.desc&vote_count.gte=10`, 3);
   for (const [pid, n] of SERVICES) {
     await tmdbCatalog(`svc-${pid}-movies`, `Popular on ${n}`, 'movie', `discover/movie?with_watch_providers=${pid}&watch_region=CA&sort_by=popularity.desc`, 2);
     await tmdbCatalog(`svc-${pid}-shows`, `Popular on ${n}`, 'series', `discover/tv?with_watch_providers=${pid}&watch_region=CA&sort_by=popularity.desc`, 2);
