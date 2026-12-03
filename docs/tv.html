@@ -280,8 +280,8 @@ const streamText = s => [s.name, s.title, s.description, s.behaviorHints && s.be
 const tier = t => /2160p|\b4k\b|uhd/i.test(t) ? 4 : /1440p|\b2k\b/i.test(t) ? 3 : /1080p|\bfhd\b/i.test(t) ? 2 : /720p/i.test(t) ? 1 : 0;
 const TIER = ['', '720p', '1080p', '2K', '4K'];
 const hasStreamAddons = () => addons.some(a => (a.manifest.resources || []).some(r => (typeof r === 'string' ? r : r.name) === 'stream'));
-function avGet(id){ try { const v = JSON.parse(localStorage.getItem('mq_av_'+id)); if (v && Date.now() - v.t < (v.s === 'good' ? 12 : 4) * 3600e3) return v; } catch(e){} return null; }
-function avSet(id, v){ try { localStorage.setItem('mq_av_'+id, JSON.stringify({ ...v, t: Date.now() })); } catch(e){} }
+function avGet(id){ try { const v = JSON.parse(localStorage.getItem('mq_av2_'+id)); if (v && Date.now() - v.t < (v.s === 'good' ? 12 : 4) * 3600e3) return v; } catch(e){} return null; }
+function avSet(id, v){ try { localStorage.setItem('mq_av2_'+id, JSON.stringify({ ...v, t: Date.now() })); } catch(e){} }
 let avActive = 0; const avWait = [];
 async function limit(fn){ while (avActive >= 3) await new Promise(r => avWait.push(r)); avActive++; try { return await fn(); } finally { avActive--; const n = avWait.shift(); if (n) n(); } }
 async function fetchTimeout(url, ms){ const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); try { const r = await fetch(url, { signal:c.signal }); if (!r.ok) throw new Error('HTTP '+r.status); return await r.json(); } finally { clearTimeout(t); } }
