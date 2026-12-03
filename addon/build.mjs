@@ -47,7 +47,9 @@ async function awardCatalog(id, name, q, nominees) {
       const years = [...new Set(all.map(f => f.year).filter(Boolean))].sort((a, b) => b - a).slice(0, 60).map(String);
       catalogs.push({ type: 'movie', id, name, extra: [{ name: 'genre', options: years, isRequired: false }], genres: years });
       for (const y of years) files[`catalog/movie/${id}/genre=${y}.json`] = all.filter(f => String(f.year) === y).map(f => meta(f, f.won ? `Winner, ${y}` : `Nominee, ${y}`));
-      files[`catalog/movie/${id}.json`] = all.filter(f => String(f.year) === years[0]).map(f => meta(f, f.won ? `Winner, ${years[0]}` : `Nominee, ${years[0]}`));
+      // Default view: the newest ceremony that Wikidata has fully filled in (the latest year can lag behind).
+      const full = years.find(y => all.filter(f => String(f.year) === y).length >= 5) || years[0];
+      files[`catalog/movie/${id}.json`] = all.filter(f => String(f.year) === full).map(f => meta(f, f.won ? `Winner, ${full}` : `Nominee, ${full}`));
     } else {
       catalogs.push({ type: 'movie', id, name });
       files[`catalog/movie/${id}.json`] = all.filter(f => f.won).slice(0, 100).map(f => meta(f, f.year ? `Winner, ${f.year}` : 'Winner'));
