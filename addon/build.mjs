@@ -1,7 +1,7 @@
 // Builds the "Marquee Collections" Stremio add-on as static files in docs/addon/.
 // Award lists come from Wikidata (no key needed). If a TMDB_KEY secret is set, it also builds
 // streaming-service, genre and critics' rows. Runs daily on GitHub Actions.
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const OUT = path.resolve('docs/addon');
@@ -12,7 +12,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function getJSON(url, headers = {}) {
   for (let i = 0; i < 4; i++) {
-    const r = await fetch(url, { headers: { 'User-Agent': UA, ...headers } });
+    let r;
+    try { r = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal: AbortSignal.timeout(90000) }); }
+    catch (e) { await sleep(3000 * (i + 1)); continue; }
     if (r.ok) return r.json();
     if (r.status === 429 || r.status >= 500) { await sleep(3000 * (i + 1)); continue; }
     throw new Error(`${r.status} ${url.slice(0, 120)}`);
@@ -22,25 +24,41 @@ async function getJSON(url, headers = {}) {
 
 // One award (wd:Q...) or every category of a ceremony (part of wd:Q...). Person nominations count
 // for the film named in "for work". Year: statement date, else the ceremony's date, else release year + 1.
+// Two light queries instead of one heavy one: (1) the award statements, (2) IMDb ids and titles in batches.
+const WD = 'https://query.wikidata.org/sparql?format=json&query=';
+const wdq = q => getJSON(WD + encodeURIComponent(q), { Accept: 'application/sparql-results+json' });
+const qid = uri => uri.replace('http://www.wikidata.org/entity/', '');
 async function award(q, nominees, allCategories = false) {
   const target = allCategories ? '?award' : `wd:${q}`;
   const cats = allCategories ? `?award wdt:${q.startsWith('P31:') ? 'P31' : 'P361'} wd:${q.replace(/^P31:/, '')}.` : '';
-  const won = `{ ?x p:P166 ?st. ?st ps:P166 ${target}. BIND(true AS ?won) }`;
-  const nom = `{ ?x p:P1411 ?st. ?st ps:P1411 ${target}. BIND(false AS ?won) }`;
-  const sparql = `SELECT ?imdb ?filmLabel ?year ?won WHERE { ${cats} ${nominees ? won + ' UNION ' + nom : won}
-    OPTIONAL { ?st pq:P1686 ?work } BIND(COALESCE(?work, ?x) AS ?film)
-    ?film wdt:P345 ?imdb. FILTER(STRSTARTS(?imdb, "tt"))
-    OPTIONAL { ?st pq:P585 ?d } OPTIONAL { ?st pq:P805 ?cer. ?cer wdt:P585 ?cd } OPTIONAL { ?film wdt:P577 ?pub }
-    BIND(COALESCE(YEAR(?d), YEAR(?cd), YEAR(?pub) + 1) AS ?year)
-    OPTIONAL { ?film rdfs:label ?filmLabel FILTER(LANG(?filmLabel) = "en") } }`;
-  const r = await getJSON('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(sparql), { Accept: 'application/sparql-results+json' });
+  const rows = [];
+  for (const [prop, won] of nominees ? [['P166', true], ['P1411', false]] : [['P166', true]]) {
+    const r = await wdq(`SELECT ?x ?work ?d ?cd WHERE { ${cats} ?x p:${prop} ?st. ?st ps:${prop} ${target}.
+      OPTIONAL { ?st pq:P1686 ?work } OPTIONAL { ?st pq:P585 ?d } OPTIONAL { ?st pq:P805 ?cer. ?cer wdt:P585 ?cd } }`);
+    for (const b of r.results.bindings) {
+      rows.push({ film: qid((b.work || b.x).value), won, year: b.d ? +b.d.value.slice(0, 4) : b.cd ? +b.cd.value.slice(0, 4) : 0 });
+    }
+    await sleep(1000);
+  }
+  const ids = [...new Set(rows.map(r => r.film))];
+  const info = new Map();
+  for (let i = 0; i < ids.length; i += 300) {
+    const r = await wdq(`SELECT ?film ?imdb ?label ?pub WHERE { VALUES ?film { ${ids.slice(i, i + 300).map(x => 'wd:' + x).join(' ')} }
+      ?film wdt:P345 ?imdb. FILTER(STRSTARTS(?imdb, "tt"))
+      OPTIONAL { ?film rdfs:label ?label FILTER(LANG(?label) = "en") } OPTIONAL { ?film wdt:P577 ?pub } }`);
+    for (const b of r.results.bindings) {
+      const k = qid(b.film.value); const prev = info.get(k); const pub = b.pub ? +b.pub.value.slice(0, 4) : 0;
+      info.set(k, { imdb: b.imdb.value, name: b.label?.value || prev?.name, pub: prev?.pub && pub ? Math.min(prev.pub, pub) : (pub || prev?.pub || 0) });
+    }
+    await sleep(1000);
+  }
   const byId = new Map();
-  for (const b of r.results.bindings) {
-    const id = b.imdb.value; if (!/^tt\d+$/.test(id)) continue;
-    const w = b.won?.value === 'true'; const y = b.year ? +b.year.value : 0; const prev = byId.get(id);
+  for (const row of rows) {
+    const f = info.get(row.film); if (!f || !/^tt\d+$/.test(f.imdb)) continue;
+    const y = row.year || (f.pub ? f.pub + 1 : 0); const prev = byId.get(f.imdb);
     // A film keeps its earliest ceremony year (release year + 1 guesses can run late).
     const year = prev?.year && y ? Math.min(prev.year, y) : (y || prev?.year || 0);
-    byId.set(id, { id, name: b.filmLabel?.value || prev?.name || id, year, won: w || prev?.won || false });
+    byId.set(f.imdb, { id: f.imdb, name: f.name || prev?.name || f.imdb, year, won: row.won || prev?.won || false });
   }
   return [...byId.values()].sort((a, b) => b.year - a.year || (b.won - a.won));
 }
@@ -49,12 +67,16 @@ async function award(q, nominees, allCategories = false) {
 const meta = (f, note) => ({ id: f.id, type: 'movie', name: `${f.won ? 'Winner' : 'Nominee'} · ${f.name}`, poster: poster(f.id), posterShape: 'poster', releaseInfo: f.year ? String(f.year) : undefined, description: note });
 
 const catalogs = [];   // manifest entries
+// If a source fails today, keep yesterday's list instead of dropping it.
+let previous = [];
+try { previous = JSON.parse(await readFile(path.join(OUT, 'manifest.json'), 'utf8')).catalogs || []; } catch (e) {}
+const keepOld = (type, id) => { const old = previous.find(c => c.id === id && c.type === type); if (old) { catalogs.push(old); console.warn('kept previous', id); } };
 const files = {};      // path -> metas
 
 async function awardCatalog(id, name, q, nominees, allCategories = false) {
   try {
     const all = await award(q, nominees, allCategories);
-    if (!all.length) return;
+    if (!all.length) { keepOld('movie', id); return; }
     if (nominees) {
       const years = [...new Set(all.map(f => f.year).filter(Boolean))].sort((a, b) => b - a).slice(0, 60).map(String);
       catalogs.push({ type: 'movie', id, name, extra: [{ name: 'genre', options: years, isRequired: false }], genres: years });
@@ -67,7 +89,7 @@ async function awardCatalog(id, name, q, nominees, allCategories = false) {
       files[`catalog/movie/${id}.json`] = all.slice(0, 200).map(f => meta(f, f.year ? `${f.won ? 'Winner' : 'Nominee'}, ${f.year}` : (f.won ? 'Winner' : 'Nominee')));
     }
     console.log('built', id, all.length);
-  } catch (e) { console.warn('skipped', id, e.message); }
+  } catch (e) { console.warn('skipped', id, e.message); keepOld('movie', id); }
   await sleep(1500);
 }
 
@@ -91,7 +113,7 @@ async function tmdbCatalog(id, name, type, p, pages, filter) {
     files[`catalog/${type}/${id}.json`] = await toImdb(items.slice(0, 60), mt);
     catalogs.push({ type, id, name });
     console.log('built', id, files[`catalog/${type}/${id}.json`].length);
-  } catch (e) { console.warn('skipped', id, e.message); }
+  } catch (e) { console.warn('skipped', id, e.message); keepOld(type, id); }
 }
 
 const today = new Date(); const ago = m => { const d = new Date(today); d.setMonth(d.getMonth() - m); return d.toISOString().slice(0, 10); };
@@ -165,6 +187,7 @@ const manifest = {
   resources: ['catalog'], types: ['movie', 'series'], idPrefixes: ['tt'], catalogs,
   behaviorHints: { configurable: false }
 };
+if (!catalogs.length) { console.error('nothing built, leaving the add-on as it was'); process.exit(1); }
 await mkdir(OUT, { recursive: true });
 await writeFile(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 1));
 for (const [p, metas] of Object.entries(files)) {
