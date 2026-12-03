@@ -28,6 +28,10 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
@@ -55,6 +59,11 @@ class PlayerActivity : ComponentActivity() {
     private var activeSeg: Seg? = null
     private var ended = false
     private var finished = false
+    // Decoders that failed on this file; the next attempt skips them (hardware first, then software).
+    private val badDecoders = HashSet<String>()
+    private var attempts = 0
+    private var resumeAt = -1L
+    private var videoMime: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -116,9 +125,16 @@ class PlayerActivity : ComponentActivity() {
 
         // EXTENSION_RENDERER_MODE_ON: the TV's own decoders (and passthrough to a soundbar) come first,
         // FFmpeg takes over only for audio the TV can't handle.
+        // Some TV chips (MediaTek, used in many Hisense TVs) crash in MediaCodec's asynchronous mode, so use the
+        // classic synchronous mode. Decoders that already failed on this file are skipped.
+        val selector = MediaCodecSelector { mime, secure, tunneling ->
+            MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling).filter { it.name !in badDecoders }
+        }
         val renderers = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
+            .setMediaCodecSelector(selector)
+            .forceDisableMediaCodecAsynchronousQueueing()
 
         player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
@@ -160,17 +176,104 @@ class PlayerActivity : ComponentActivity() {
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                finishWithResult("${error.errorCodeName}: ${error.message ?: ""}")
+                handleError(error)
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) { ended = true; nextRequested = hasNext && autoSkip.optBoolean("credits"); finishWithResult(null) }
             }
         })
 
-        player.setMediaItem(item, cfg.optLong("startMs", 0L))
+        player.setMediaItem(item, if (resumeAt >= 0) resumeAt else cfg.optLong("startMs", 0L))
         player.prepare()
         player.playWhenReady = true
-        toastText(cfg.optString("title"))
+        if (attempts == 0) toastText(cfg.optString("title"))
+    }
+
+    private fun failedDecoder(error: Throwable): String? {
+        var c: Throwable? = error
+        while (c != null) {
+            when (c) {
+                is MediaCodecDecoderException -> c.codecInfo?.name?.let { return it }
+                is MediaCodecRenderer.DecoderInitializationException -> c.codecInfo?.name?.let { return it }
+            }
+            c = c.cause
+        }
+        return null
+    }
+
+    private fun videoDecodersLeft(): List<MediaCodecInfo> {
+        val mime = videoMime ?: player.videoFormat?.sampleMimeType ?: return emptyList()
+        return try { MediaCodecSelector.DEFAULT.getDecoderInfos(mime, false, false).filter { it.name !in badDecoders } } catch (e: Exception) { emptyList() }
+    }
+
+    /** A decoder failed: try the next decoder on this TV, then an installed player app, then give up with a clear message. */
+    private fun handleError(error: PlaybackException) {
+        val decoding = error.errorCode in listOf(
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+        )
+        if (!decoding) { finishWithResult(friendly(error)); return }
+        videoMime = videoMime ?: player.videoFormat?.sampleMimeType
+        val pos = player.currentPosition
+        failedDecoder(error)?.let { badDecoders += it }
+        attempts++
+        if (attempts <= 4 && videoDecodersLeft().isNotEmpty()) {
+            resumeAt = if (pos > 0) pos else cfg.optLong("startMs", 0L)
+            toastText("Trying another decoder…")
+            player.release()
+            startPlayer()
+            applySubtitleStyle()
+            return
+        }
+        if (openExternal(if (pos > 0) pos else cfg.optLong("startMs", 0L))) return
+        finishWithResult("NO_DECODER: This TV can't decode this file. Install Just Player (free on the Play Store) and Marquee will use it for files like this, or pick a copy that says x264 or AVC.")
+    }
+
+    private fun friendly(e: PlaybackException): String = when (e.errorCode) {
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "LINK_DEAD: This link has expired or was removed. Pick another stream."
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "NETWORK: Couldn't reach the stream. Check the TV's internet connection."
+        else -> "${e.errorCodeName}: ${e.message ?: ""}"
+    }
+
+    // ---- Backup players: Just Player, then VLC. Both report where you stopped. ----
+    private var externalStartMs = 0L
+    private val externalLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { res ->
+        val x = res.data
+        val pos = (x?.getIntExtra("position", -1)?.takeIf { it >= 0 }?.toLong())
+            ?: x?.getLongExtra("extra_position", -1L)?.takeIf { it >= 0 } ?: externalStartMs
+        val dur = (x?.getIntExtra("duration", -1)?.takeIf { it > 0 }?.toLong())
+            ?: x?.getLongExtra("extra_duration", -1L)?.takeIf { it > 0 } ?: 0L
+        val completed = x?.getStringExtra("end_by") == "playback_completion" || (dur > 0 && pos >= dur - 60_000)
+        finished = true
+        val out = JSONObject().put("positionMs", pos).put("durationMs", dur).put("videoId", cfg.optString("videoId")).put("ended", completed)
+        setResult(Activity.RESULT_OK, Intent().putExtra("result", out.toString()))
+        finish()
+    }
+
+    private fun installed(pkg: String) = try { packageManager.getPackageInfo(pkg, 0); true } catch (e: Exception) { false }
+
+    private fun openExternal(posMs: Long): Boolean {
+        val uri = Uri.parse(cfg.optString("url"))
+        val title = cfg.optString("title")
+        val intent = when {
+            installed("com.brouken.player") -> Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").setPackage("com.brouken.player")
+                .putExtra("title", title).putExtra("position", posMs.toInt()).putExtra("return_result", true)
+            installed("org.videolan.vlc") -> Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").setPackage("org.videolan.vlc")
+                .setClassName("org.videolan.vlc", "org.videolan.vlc.gui.video.VideoPlayerActivity")
+                .putExtra("title", title).putExtra("position", posMs).putExtra("from_start", false)
+            else -> return false
+        }
+        return try {
+            finished = true
+            externalStartMs = posMs
+            if (::player.isInitialized) player.release()
+            toastText("Opening in your backup player…")
+            externalLauncher.launch(intent)
+            true
+        } catch (e: Exception) { false }
     }
 
     private fun applySubtitleStyle() {
