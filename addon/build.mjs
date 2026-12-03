@@ -28,9 +28,17 @@ async function getJSON(url, headers = {}) {
 const WD = 'https://query.wikidata.org/sparql?format=json&query=';
 const wdq = q => getJSON(WD + encodeURIComponent(q), { Accept: 'application/sparql-results+json' });
 const qid = uri => uri.replace('http://www.wikidata.org/entity/', '');
+// Wikidata "instance of" values, used to tell films from TV shows in mixed lists like the Emmys.
+const FILM_TYPES = new Set(['Q11424', 'Q506240', 'Q24862', 'Q93204', 'Q202866', 'Q226730', 'Q17517379']);
+const SHOW_TYPES = new Set(['Q5398426', 'Q1259759', 'Q526877', 'Q7725310', 'Q21191270', 'Q15416', 'Q1366112', 'Q117467246', 'Q63952888']);
 async function award(q, nominees, allCategories = false) {
-  const target = allCategories ? '?award' : `wd:${q}`;
-  const cats = allCategories ? `?award wdt:${q.startsWith('P31:') ? 'P31' : 'P361'} wd:${q.replace(/^P31:/, '')}.` : '';
+  // q can be a Q-id, "P31:Q.." (every award that is an instance of Q..), a list of English labels
+  // (["Primetime Emmy Award for Outstanding Drama Series", ...]) or {parent: "label"} for every category under it.
+  const lit = x => `"${x.replace(/"/g, '\\"')}"@en`;
+  let target = allCategories ? '?award' : `wd:${q}`;
+  let cats = allCategories && typeof q === 'string' ? `?award wdt:${q.startsWith('P31:') ? 'P31' : 'P361'} wd:${q.replace(/^P31:/, '')}.` : '';
+  if (Array.isArray(q)) { target = '?award'; cats = `VALUES ?lbl { ${q.map(lit).join(' ')} } ?award rdfs:label ?lbl.`; }
+  else if (q && typeof q === 'object') { target = '?award'; cats = `?parent rdfs:label ${lit(q.parent)}. ?award wdt:P31|wdt:P279|wdt:P361 ?parent.`; }
   const rows = [];
   for (const [prop, won] of nominees ? [['P166', true], ['P1411', false]] : [['P166', true]]) {
     const r = await wdq(`SELECT ?x ?work ?d ?cd WHERE { ${cats} ?x p:${prop} ?st. ?st ps:${prop} ${target}.
@@ -43,12 +51,14 @@ async function award(q, nominees, allCategories = false) {
   const ids = [...new Set(rows.map(r => r.film))];
   const info = new Map();
   for (let i = 0; i < ids.length; i += 300) {
-    const r = await wdq(`SELECT ?film ?imdb ?label ?pub WHERE { VALUES ?film { ${ids.slice(i, i + 300).map(x => 'wd:' + x).join(' ')} }
+    const r = await wdq(`SELECT ?film ?imdb ?label ?pub ?inst WHERE { VALUES ?film { ${ids.slice(i, i + 300).map(x => 'wd:' + x).join(' ')} }
       ?film wdt:P345 ?imdb. FILTER(STRSTARTS(?imdb, "tt"))
-      OPTIONAL { ?film rdfs:label ?label FILTER(LANG(?label) = "en") } OPTIONAL { ?film wdt:P577 ?pub } }`);
+      OPTIONAL { ?film rdfs:label ?label FILTER(LANG(?label) = "en") } OPTIONAL { ?film wdt:P577 ?pub } OPTIONAL { ?film wdt:P31 ?inst } }`);
     for (const b of r.results.bindings) {
       const k = qid(b.film.value); const prev = info.get(k); const pub = b.pub ? +b.pub.value.slice(0, 4) : 0;
-      info.set(k, { imdb: b.imdb.value, name: b.label?.value || prev?.name, pub: prev?.pub && pub ? Math.min(prev.pub, pub) : (pub || prev?.pub || 0) });
+      const inst = b.inst ? qid(b.inst.value) : null;
+      info.set(k, { imdb: b.imdb.value, name: b.label?.value || prev?.name, pub: prev?.pub && pub ? Math.min(prev.pub, pub) : (pub || prev?.pub || 0),
+        film: prev?.film || FILM_TYPES.has(inst), show: prev?.show || SHOW_TYPES.has(inst) });
     }
     await sleep(1000);
   }
@@ -58,7 +68,7 @@ async function award(q, nominees, allCategories = false) {
     const y = row.year || (f.pub ? f.pub + 1 : 0); const prev = byId.get(f.imdb);
     // A film keeps its earliest ceremony year (release year + 1 guesses can run late).
     const year = prev?.year && y ? Math.min(prev.year, y) : (y || prev?.year || 0);
-    byId.set(f.imdb, { id: f.imdb, name: f.name || prev?.name || f.imdb, year, won: row.won || prev?.won || false });
+    byId.set(f.imdb, { id: f.imdb, name: f.name || prev?.name || f.imdb, year, won: row.won || prev?.won || false, kind: f.show ? 'series' : f.film ? 'movie' : null });
   }
   return [...byId.values()].sort((a, b) => b.year - a.year || (b.won - a.won));
 }
@@ -85,7 +95,7 @@ async function fixRecent(all) {
 }
 
 // Every title says whether it won or was nominated.
-const meta = (f, note) => ({ id: f.id, type: 'movie', name: `${f.won ? 'Winner' : 'Nominee'} · ${f.name}`, poster: f.poster || poster(f.id), posterShape: 'poster', releaseInfo: f.year ? String(f.year) : undefined, description: note });
+const meta = (f, note, type = 'movie') => ({ id: f.id, type: f.kind || type, name: `${f.won ? 'Winner' : 'Nominee'} · ${f.name}`, poster: f.poster || poster(f.id), posterShape: 'poster', releaseInfo: f.year ? String(f.year) : undefined, description: note });
 
 const catalogs = [];   // manifest entries
 // If a source fails today, keep yesterday's list instead of dropping it.
@@ -94,22 +104,22 @@ try { previous = JSON.parse(await readFile(path.join(OUT, 'manifest.json'), 'utf
 const keepOld = (type, id) => { const old = previous.find(c => c.id === id && c.type === type); if (old) { catalogs.push(old); console.warn('kept previous', id); } };
 const files = {};      // path -> metas
 
-async function awardCatalog(id, name, q, nominees, allCategories = false) {
+async function awardCatalog(id, name, q, nominees, allCategories = false, type = 'movie') {
   try {
     const all = await award(q, nominees, allCategories);
-    if (!all.length) { keepOld('movie', id); return; }
+    if (!all.length) { keepOld(type, id); return; }
     await fixRecent(all);
     const PAGE = 100;
     const tag = f => f.year ? `${f.won ? 'Winner' : 'Nominee'}, ${f.year}` : (f.won ? 'Winner' : 'Nominee');
     // Default view: the whole history, newest ceremony first, 100 per page (Stremio asks for skip=100, 200...).
     for (let i = 0; i < all.length; i += PAGE) {
-      files[i === 0 ? `catalog/movie/${id}.json` : `catalog/movie/${id}/skip=${i}.json`] = all.slice(i, i + PAGE).map(f => meta(f, tag(f)));
+      files[i === 0 ? `catalog/${type}/${id}.json` : `catalog/${type}/${id}/skip=${i}.json`] = all.slice(i, i + PAGE).map(f => meta(f, tag(f), type));
     }
     const years = [...new Set(all.map(f => f.year).filter(Boolean))].sort((a, b) => b - a).map(String);
-    catalogs.push({ type: 'movie', id, name, extra: [{ name: 'genre', options: years, isRequired: false }, { name: 'skip', isRequired: false }], genres: years });
-    for (const y of years) files[`catalog/movie/${id}/genre=${y}.json`] = all.filter(f => String(f.year) === y).map(f => meta(f, tag(f)));
+    catalogs.push({ type, id, name, extra: [{ name: 'genre', options: years, isRequired: false }, { name: 'skip', isRequired: false }], genres: years });
+    for (const y of years) files[`catalog/${type}/${id}/genre=${y}.json`] = all.filter(f => String(f.year) === y).map(f => meta(f, tag(f), type));
     console.log('built', id, all.length);
-  } catch (e) { console.warn('skipped', id, e.message); keepOld('movie', id); }
+  } catch (e) { console.warn('skipped', id, e.message); keepOld(type, id); }
   await sleep(1500);
 }
 
@@ -161,6 +171,15 @@ await awardCatalog('bafta-film', 'BAFTA: Best Film', 'Q139184', true);
 await awardCatalog('cannes-palme', "Cannes: Palme d'Or", 'Q179808', true);
 await awardCatalog('venice-lion', 'Venice: Golden Lion', 'Q209459', true);
 await awardCatalog('berlin-bear', 'Berlin: Golden Bear', 'Q154590', true);
+const EMMY = x => `Primetime Emmy Award for Outstanding ${x}`;
+await awardCatalog('emmys-all', 'Emmys: Every nominated show', { parent: 'Primetime Emmy Award' }, true, true, 'series');
+await awardCatalog('emmys-drama', 'Emmys: Drama Series', [EMMY('Drama Series')], true, true, 'series');
+await awardCatalog('emmys-comedy', 'Emmys: Comedy Series', [EMMY('Comedy Series')], true, true, 'series');
+await awardCatalog('emmys-limited', 'Emmys: Limited Series', [EMMY('Limited or Anthology Series'), EMMY('Limited Series'), EMMY('Miniseries')], true, true, 'series');
+await awardCatalog('emmys-acting', 'Emmys: Acting nominees', ['Lead Actor in a Drama Series', 'Lead Actress in a Drama Series', 'Lead Actor in a Comedy Series', 'Lead Actress in a Comedy Series', 'Supporting Actor in a Drama Series', 'Supporting Actress in a Drama Series', 'Supporting Actor in a Comedy Series', 'Supporting Actress in a Comedy Series', 'Lead Actor in a Limited or Anthology Series or Movie', 'Lead Actress in a Limited or Anthology Series or Movie'].map(EMMY), true, true, 'series');
+await awardCatalog('emmys-docs', 'Emmys: Documentary and Nonfiction', [EMMY('Documentary or Nonfiction Series'), EMMY('Documentary or Nonfiction Special')], true, true, 'series');
+await awardCatalog('emmys-reality', 'Emmys: Reality Competition', [EMMY('Reality-Competition Program'), EMMY('Reality Competition Program')], true, true, 'series');
+await awardCatalog('emmys-tv-movie', 'Emmys: Television Movie', [EMMY('Television Movie'), EMMY('Made for Television Movie')], true, true, 'movie');
 
 // ---------- release calendar: popular titles arriving on streaming, rent or buy, and new episodes ----------
 if (TMDB_KEY) {
@@ -202,7 +221,7 @@ if (TMDB_KEY) {
 
 const manifest = {
   id: 'community.marquee.collections', version: '1.0.' + Math.floor(Date.now() / 86400000),
-  name: 'Marquee Collections', description: 'Oscar, Cannes, Venice, Berlin and BAFTA winners and nominees, plus trending, streaming-service, genre and critics\' picks. Updated daily.',
+  name: 'Marquee Collections', description: 'Oscar, Emmy, Cannes, Venice, Berlin and BAFTA winners and nominees, plus trending, streaming-service, genre and critics\' picks. Updated daily.',
   logo: 'https://jparma-ghub.github.io/marquee/app/images/icon_196x196.png',
   resources: ['catalog'], types: ['movie', 'series'], idPrefixes: ['tt'], catalogs,
   behaviorHints: { configurable: false }
