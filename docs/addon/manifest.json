@@ -2744,6 +2744,26 @@
    ]
   },
   {
+   "type": "series",
+   "id": "uk-comedy",
+   "name": "British comedy"
+  },
+  {
+   "type": "series",
+   "id": "uk-drama",
+   "name": "British drama"
+  },
+  {
+   "type": "series",
+   "id": "uk-miniseries",
+   "name": "British miniseries"
+  },
+  {
+   "type": "series",
+   "id": "uk-talk",
+   "name": "British talk shows"
+  },
+  {
    "type": "movie",
    "id": "streaming-movies",
    "name": "On streaming",
