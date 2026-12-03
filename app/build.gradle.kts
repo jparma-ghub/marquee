@@ -17,10 +17,25 @@ android {
         versionName = "1.$run"
     }
 
+    // One permanent signing key (kept in GitHub secrets, never in the repo), so each new build installs
+    // over the last one and the in-app updater works. Without the secrets it falls back to a throwaway key.
+    val keystorePath = System.getenv("MARQUEE_KEYSTORE_PATH")
+    val keyPassword = System.getenv("MARQUEE_KEY_PASSWORD")
+    signingConfigs {
+        create("marquee") {
+            if (keystorePath != null && keyPassword != null && file(keystorePath).exists()) {
+                storeFile = file(keystorePath)
+                storePassword = keyPassword
+                keyAlias = "marquee"
+                this.keyPassword = keyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (keystorePath != null && keyPassword != null) signingConfigs.getByName("marquee") else signingConfigs.getByName("debug")
         }
     }
     buildFeatures { buildConfig = true }

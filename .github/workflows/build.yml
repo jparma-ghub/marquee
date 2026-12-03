@@ -20,7 +20,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
+      - name: Load signing key
+        env:
+          MARQUEE_KEYSTORE: ${{ secrets.MARQUEE_KEYSTORE }}
+        run: |
+          if [ -n "$MARQUEE_KEYSTORE" ]; then
+            echo "$MARQUEE_KEYSTORE" | base64 -d > "$RUNNER_TEMP/marquee.jks"
+            echo "MARQUEE_KEYSTORE_PATH=$RUNNER_TEMP/marquee.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No MARQUEE_KEYSTORE secret: this build can't update an installed copy."
+          fi
       - name: Build
+        env:
+          MARQUEE_KEY_PASSWORD: ${{ secrets.MARQUEE_KEY_PASSWORD }}
         run: gradle :app:assembleRelease --stacktrace
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -28,6 +40,7 @@ jobs:
           name: Marquee-apk
           path: app/build/outputs/apk/release/*.apk
       - name: Publish APK to the website (for the TV's Downloader app)
+        if: ${{ env.MARQUEE_KEYSTORE_PATH != '' }}
         run: |
           cp app/build/outputs/apk/release/*.apk docs/Marquee-TV.apk
           printf '{"versionCode": %d, "versionName": "1.%d", "url": "https://jparma-ghub.github.io/marquee/Marquee-TV.apk", "notes": "%s"}\n' $((100 + GITHUB_RUN_NUMBER)) "$GITHUB_RUN_NUMBER" "$(git log -1 --pretty=%s | head -c 140 | tr -d '\"')" > docs/tv-version.json
