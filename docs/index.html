@@ -60,9 +60,11 @@ nav button.on{background:var(--ink);color:#0a0a0c}
     <header>
       <h1 style="font-size:28px">Mar<b>quee</b></h1>
       <span class="sp"></span>
+      <a href="tv.html" style="color:var(--bg);background:var(--ink);text-decoration:none;font-weight:700;padding:10px 16px;border-radius:10px">Open TV view</a>
       <select id="profSel" style="width:auto"></select>
       <button class="ghost" id="signOut">Sign out</button>
     </header>
+    <p id="errBox" class="hide" style="background:#3a1517;color:#ffd7d7;padding:14px 16px;border-radius:12px;margin:0"></p>
     <nav id="tabs">
       <button data-tab="rows" class="on">Home rows</button>
       <button data-tab="addons">Add-ons</button>
@@ -186,8 +188,12 @@ $('#signUp').onclick = async () => {
 };
 $('#signOut').onclick = async () => { await sb.auth.signOut(); location.reload(); };
 
+function showErr(where, e){ const b = $('#errBox'); b.textContent = `Couldn't ${where}: ${e.message || e}. Send this message to Claude.`; b.classList.remove('hide'); }
 async function enter(){
   $('#auth').classList.add('hide'); $('#app').classList.remove('hide');
+  try { await enterInner(); $('#errBox').classList.add('hide'); } catch(e){ showErr('load your account', e); }
+}
+async function enterInner(){
   settings = (await q(sb.from('settings').select('*').maybeSingle())) || (await q(sb.from('settings').insert({}).select().single()));
   $('#tmdb').value = settings.tmdb_key || '';
   profiles = await q(sb.from('profiles').select('*').order('position'));
@@ -345,6 +351,7 @@ async function stremio(method, body){
 }
 $('#stImport').onclick = async () => {
   const msg = $('#stMsg');
+  if (!P){ msg.textContent = 'Your profile didn\'t load yet, see the red message at the top.'; return; }
   try {
     if (!P.stremio){ msg.textContent = 'Signing in to Stremio…'; const r = await stremio('login', { type:'Login', email:$('#sem').value.trim(), password:$('#spw').value, facebook:false }); P.stremio = { authKey:r.authKey, email:$('#sem').value.trim(), sync: $('#stSync').value === 'yes' }; $('#spw').value = ''; }
     msg.textContent = 'Copying add-ons and library…';
