@@ -278,6 +278,29 @@ index 6523cd7..8efc8a1 100755
  const React = require('react');
  const ReactDOM = require('react-dom/client');
  const { HashRouter } = require('react-router-dom');
+diff --git a/src/routes/Calendar/Calendar.tsx b/src/routes/Calendar/Calendar.tsx
+index 2afa02b..0788866 100644
+--- a/src/routes/Calendar/Calendar.tsx
++++ b/src/routes/Calendar/Calendar.tsx
+@@ -14,6 +14,7 @@ import useCalendar from './useCalendar';
+ import useCalendarDate from './useCalendarDate';
+ import styles from './Calendar.less';
+ import classNames from 'classnames';
++import useReleases from './useReleases';
+ 
+ const Calendar = () => {
+     const { year, month } = useParams();
+@@ -21,8 +22,9 @@ const Calendar = () => {
+         year,
+         month
+     }), [year, month]);
+-    const calendar = useCalendar(urlParams);
++    const coreCalendar = useCalendar(urlParams);
+     const profile = useProfile();
++    const calendar = useReleases(coreCalendar);
+ 
+     const { toDayMonth } = useCalendarDate(profile);
+ 
 diff --git a/src/routes/Details/Streams/Stream.less b/src/routes/Details/Streams/Stream.less
 index aeed51c..9e22a58 100644
 --- a/src/routes/Details/Streams/Stream.less
@@ -363,6 +386,33 @@ index 0825b4c..8e3c46f 100644
                  total += content.content.length;
              }
          });
+diff --git a/src/routes/Discover/Discover.js b/src/routes/Discover/Discover.js
+index 8195e65..889f4b1 100644
+--- a/src/routes/Discover/Discover.js
++++ b/src/routes/Discover/Discover.js
+@@ -23,6 +23,7 @@ const { default: DaySelector } = require('./Guide/DaySelector');
+ const { default: ProgramPreview } = require('./Guide/ProgramPreview');
+ const { default: useLiveTvGuide } = require('./useLiveTvGuide');
+ const styles = require('./styles');
++const { default: DiscoverRows } = require('./DiscoverRows');
+ 
+ const SCROLL_TO_BOTTOM_THRESHOLD = 400;
+ 
+@@ -381,6 +382,14 @@ const Discover = () => {
+             />
+         );
+     };
++    // Marquee: plain Discover (no catalog picked) shows category rows; "See all" opens the grid below.
++    if (!transportUrl && !type && !catalogId && queryParams.toString() === '') {
++        return (
++            <MainNavBars className={styles['discover-container']} route={'discover'}>
++                <DiscoverRows />
++            </MainNavBars>
++        );
++    }
+     return (
+         <MainNavBars className={styles['discover-container']} route={'discover'}>
+             <div className={styles['discover-content']}>
 diff --git a/src/routes/Player/SubtitlesMenu/SubtitlesMenu.js b/src/routes/Player/SubtitlesMenu/SubtitlesMenu.js
 index 5b752bd..f13976d 100644
 --- a/src/routes/Player/SubtitlesMenu/SubtitlesMenu.js
