@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import com.janparma.marquee.Nav
+import com.janparma.marquee.Screen
 import com.janparma.marquee.data.HomeRow
 import com.janparma.marquee.data.Item
 import com.janparma.marquee.data.Repo
