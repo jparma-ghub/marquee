@@ -230,7 +230,8 @@ async function tmdbCatalog(id, name, type, p, pages, filter) {
 }
 
 const today = new Date(); const ago = m => { const d = new Date(today); d.setMonth(d.getMonth() - m); return d.toISOString().slice(0, 10); };
-const SERVICES = [[8, 'Netflix'], [337, 'Disney+'], [350, 'Apple TV+'], [119, 'Prime Video'], [531, 'Paramount+'], [230, 'Crave'], [1899, 'Max']];
+// Streaming services (Canada). Names avoid '+' so they work as Stremio filter values. Max isn't sold in Canada (HBO is on Crave).
+const SERVICES = [[8, 'Netflix'], [119, 'Prime Video'], [337, 'Disney Plus'], [350, 'Apple TV Plus'], [230, 'Crave'], [531, 'Paramount Plus']];
 const GENRES = [[28, 'Action'], [35, 'Comedy'], [18, 'Drama'], [80, 'Crime'], [53, 'Thriller'], [27, 'Horror'], [878, 'Sci-fi'], [10749, 'Romance'], [16, 'Animation'], [99, 'Documentary']];
 
 if (TMDB_KEY) {
@@ -239,20 +240,35 @@ if (TMDB_KEY) {
   // Home page "New movies" / "New series": recent releases people are watching, newest popular first.
   await tmdbCatalog('new-movies', 'New movies', 'movie', `discover/movie?watch_region=CA&with_watch_monetization_types=flatrate|rent|buy&with_release_type=4|5&release_date.gte=${ago(6)}&release_date.lte=${new Date().toISOString().slice(0, 10)}&sort_by=popularity.desc&vote_count.gte=15`, 3);
   await tmdbCatalog('new-shows', 'New series', 'series', `discover/tv?watch_region=CA&with_watch_monetization_types=flatrate&first_air_date.gte=${ago(12)}&sort_by=popularity.desc&vote_count.gte=10`, 3);
-  for (const [pid, n] of SERVICES) {
-    await tmdbCatalog(`svc-${pid}-movies`, `Popular on ${n}`, 'movie', `discover/movie?with_watch_providers=${pid}&watch_region=CA&sort_by=popularity.desc`, 2);
-    await tmdbCatalog(`svc-${pid}-shows`, `Popular on ${n}`, 'series', `discover/tv?with_watch_providers=${pid}&watch_region=CA&sort_by=popularity.desc`, 2);
+  // One "On streaming" list per type, with the service as a filter (instead of 12 separate lists).
+  // The filter is required, so these stay off the Home page and live in Discover.
+  for (const [type, mt, id] of [['movie', 'movie', 'streaming-movies'], ['series', 'tv', 'streaming-shows']]) {
+    try {
+      const names = [];
+      for (const [pid, n] of SERVICES) {
+        const items = await tmdbPages(`discover/${mt}?with_watch_providers=${pid}&watch_region=CA&sort_by=popularity.desc`, 2);
+        const metas = await toImdb(items.slice(0, 40), mt);
+        if (!metas.length) continue;
+        names.push(n);
+        files[`catalog/${type}/${id}/genre=${n}.json`] = metas;
+        if (names.length === 1) files[`catalog/${type}/${id}.json`] = metas;
+      }
+      if (names.length) {
+        catalogs.push({ type, id, name: 'On streaming', extra: [{ name: 'genre', options: names, isRequired: true }], genres: names });
+        console.log('built', id, names.join(', '));
+      } else keepOld(type, id);
+    } catch (e) { console.warn('skipped', id, e.message); keepOld(type, id); }
   }
   for (const [gid, n] of GENRES) await tmdbCatalog(`genre-${gid}`, `${n}`, 'movie', `discover/movie?with_genres=${gid}&sort_by=popularity.desc&vote_count.gte=300`, 2);
   await tmdbCatalog('top-intl', 'Top rated international films', 'movie', 'discover/movie?sort_by=vote_average.desc&vote_count.gte=800', 6, x => x.original_language !== 'en');
   await tmdbCatalog('top-movies', 'Top rated movies', 'movie', 'movie/top_rated', 3);
   await tmdbCatalog('top-shows', 'Top rated shows', 'series', 'tv/top_rated', 3);
 }
-await awardCatalog('oscars-all', 'Oscars: Every nominated film', 'Q19020', true, true);
+await awardCatalog('oscars-all', 'Oscars nominated', 'Q19020', true, true);
 await awardCatalog('oscars-best-picture', 'Oscars: Best Picture', 'Q102427', true);
 await awardCatalog('oscars-international', 'Oscars: International Feature', 'Q105304', true);
 await awardCatalog('oscars-documentary', 'Oscars: Documentary', 'Q111332', true);
-await awardCatalog('bafta-all', 'BAFTA: Every nominated film', 'P31:Q732997', true, true);
+await awardCatalog('bafta-all', 'BAFTA nominated', 'P31:Q732997', true, true);
 await awardCatalog('bafta-film', 'BAFTA: Best Film', 'Q139184', true);
 await awardCatalog('cannes-palme', "Cannes: Palme d'Or", 'Q179808', true);
 await awardCatalog('venice-lion', 'Venice: Golden Lion', 'Q209459', true);
@@ -276,7 +292,7 @@ for (const [id, name, pages, type] of EMMY_LISTS) {
     return list;
   }, true, false, type);
 }
-await awardCatalog('emmys-all', 'Emmys: Every nominated show', async () => [...emmyAll.values()].sort((a, b) => b.year - a.year || (b.won - a.won)), true, false, 'series');
+await awardCatalog('emmys-all', 'Emmys nominated', async () => [...emmyAll.values()].sort((a, b) => b.year - a.year || (b.won - a.won)), true, false, 'series');
 
 // ---------- release calendar: popular titles arriving on streaming, rent or buy, and new episodes ----------
 if (TMDB_KEY) {
@@ -316,6 +332,9 @@ if (TMDB_KEY) {
   } catch (e) { console.warn('skipped calendar', e.message); }
 }
 
+const ORDER = [/^(new|trend)-/, /^oscars-all$/, /^oscars-/, /^bafta-all$/, /^bafta-/, /^(cannes|venice|berlin)-/, /^emmys-all$/, /^emmys-/, /^streaming-/, /^genre-/, /^top-/];
+const rank = c => { const i = ORDER.findIndex(r => r.test(c.id)); return i < 0 ? ORDER.length : i; };
+catalogs.sort((a, b) => rank(a) - rank(b));
 const manifest = {
   id: 'community.marquee.collections', version: '1.0.' + Math.floor(Date.now() / 86400000),
   name: 'Marquee Collections', description: 'Oscar, Emmy, Cannes, Venice, Berlin and BAFTA winners and nominees, plus trending, streaming-service, genre and critics\' picks. Updated daily.',
