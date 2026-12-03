@@ -145,13 +145,22 @@ object Repo {
     // ---------- home: continue, trending, recommended ----------
     data class Section(val id: String, val title: String, val wide: Boolean = false, val raw: Boolean = false, val load: suspend () -> List<Item>)
 
-    private suspend fun cinemetaTop(type: String) = try { Addons.catalog(Addon(CINEMETA, JSONObject()), type, "top") } catch (e: Exception) { emptyList() }
+    private suspend fun cinemetaTop(type: String): List<Item> = try {
+        val a = Addon(CINEMETA, JSONObject())
+        Addons.catalog(a, type, "top") + (try { Addons.catalog(a, type, "top", "skip=100") } catch (e: Exception) { emptyList() })
+    } catch (e: Exception) { emptyList() }
 
     fun homeSections(): List<Section> = listOf(
         Section("continue", "Continue watching", wide = true, raw = true) { continueWatching() },
-        Section("trend", "Trending this week") { if (tmdbKey.isEmpty()) emptyList() else Tmdb.trending(tmdbKey) },
-        Section("tmov", "Trending movies") { if (tmdbKey.isEmpty()) cinemetaTop("movie") else Tmdb.get(tmdbKey, "trending/movie/week").optJSONArray("results")?.objects()?.map { Tmdb.item(it, "movie") } ?: emptyList() },
-        Section("ttv", "Trending shows") { if (tmdbKey.isEmpty()) cinemetaTop("series") else Tmdb.get(tmdbKey, "trending/tv/week").optJSONArray("results")?.objects()?.map { Tmdb.item(it, "tv") } ?: emptyList() },
+        Section("trend", "Trending this week") {
+            if (tmdbKey.isEmpty()) emptyList() else Tmdb.pages(tmdbKey, "trending/all/week", 3).filter { it.str("media_type") != "person" }.map { Tmdb.item(it, "movie") }
+        },
+        // Popular with everyone right now, not based on your history: recent movies out on streaming, by popularity.
+        Section("tmov", "Trending movies") {
+            if (tmdbKey.isEmpty()) cinemetaTop("movie")
+            else Tmdb.pages(tmdbKey, "discover/movie?watch_region=CA&with_watch_monetization_types=flatrate|rent|buy&sort_by=popularity.desc&vote_count.gte=50&primary_release_date.gte=${java.time.LocalDate.now().minusMonths(18)}", 3).map { Tmdb.item(it, "movie") }
+        },
+        Section("ttv", "Trending shows") { if (tmdbKey.isEmpty()) cinemetaTop("series") else Tmdb.pages(tmdbKey, "trending/tv/week", 3).map { Tmdb.item(it, "tv") } },
         Section("rec", "Recommended for you") {
             if (tmdbKey.isEmpty()) emptyList() else Tmdb.recommended(tmdbKey, library.values.filter { it.lastWatched != null }.sortedByDescending { it.lastWatched }, library.keys.toSet())
         }
@@ -162,7 +171,7 @@ object Repo {
         if (s.raw) return s.load()
         rowCache["home/${s.id}"]?.let { return it }
         val items = try { s.load() } catch (e: Exception) { emptyList() }
-        val ok = coroutineScope { items.take(30).map { async { Availability.filter(addons, tmdbKey, it) } }.awaitAll().filterNotNull() }
+        val ok = coroutineScope { items.take(60).map { async { Availability.filter(addons, tmdbKey, it) } }.awaitAll().filterNotNull().take(30) }
         rowCache["home/${s.id}"] = ok
         return ok
     }

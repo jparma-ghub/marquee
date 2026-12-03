@@ -356,7 +356,7 @@ function go(v, push = true){
 }
 /* Home stays simple: continue, trending, recommended. Everything else lives in Browse. */
 const tmdbGet = path => json(`https://api.themoviedb.org/3/${path}${path.includes('?') ? '&' : '?'}api_key=${encodeURIComponent(tmdbKey)}`);
-async function cinemetaTop(type){ try { return ((await json(`https://v3-cinemeta.strem.io/catalog/${type}/top.json`)).metas || []).map(m => ({ ...m, type })); } catch(e){ return []; } }
+async function cinemetaTop(type){ try { const [a, b] = await Promise.all([0, 100].map(skip => json(`https://v3-cinemeta.strem.io/catalog/${type}/top${skip ? '/skip=' + skip : ''}.json`).catch(() => ({})))); return [...(a.metas || []), ...(b.metas || [])].map(m => ({ ...m, type })); } catch(e){ return []; } }
 async function recommended(){
   if (!tmdbKey) return [];
   const recent = [...library.values()].filter(l => isImdb(l.item_id) && l.last_watched).sort((a,b) => b.last_watched.localeCompare(a.last_watched)).slice(0, 6);
@@ -368,11 +368,13 @@ async function recommended(){
   for (let i = 0; i < 8; i++) for (const L of lists) { const x = L[i]; if (x && !seen.has(x.id)) { seen.add(x.id); out.push(x); } }
   return out;
 }
+const monthsAgo = n => { const d = new Date(); d.setMonth(d.getMonth() - n); return d.toISOString().slice(0, 10); };
 const HOME = [
   { id:'continue', title:'Continue watching', wide:true, raw:true, load: async () => continueList() },
-  { id:'trend', title:'Trending this week', load: async () => tmdbKey ? (await tmdbGet('trending/all/week')).results.filter(x => x.media_type !== 'person').map(x => tmdbItem(x)) : [] },
-  { id:'tmov', title:'Trending movies', load: async () => tmdbKey ? (await tmdbGet('trending/movie/week')).results.map(x => tmdbItem(x, 'movie')) : cinemetaTop('movie') },
-  { id:'ttv', title:'Trending shows', load: async () => tmdbKey ? (await tmdbGet('trending/tv/week')).results.map(x => tmdbItem(x, 'tv')) : cinemetaTop('series') },
+  { id:'trend', title:'Trending this week', load: async () => tmdbKey ? (await tmdbPages('trending/all/week', 3)).filter(x => x.media_type !== 'person').map(x => tmdbItem(x)) : [] },
+  // Popular with everyone right now, not based on your history: recent movies out on streaming, sorted by popularity.
+  { id:'tmov', title:'Trending movies', load: async () => tmdbKey ? (await tmdbPages(`discover/movie?watch_region=CA&with_watch_monetization_types=flatrate|rent|buy&sort_by=popularity.desc&vote_count.gte=50&primary_release_date.gte=${monthsAgo(18)}`, 3)).map(x => tmdbItem(x, 'movie')) : cinemetaTop('movie') },
+  { id:'ttv', title:'Trending shows', load: async () => tmdbKey ? (await tmdbPages('trending/tv/week', 3)).map(x => tmdbItem(x, 'tv')) : cinemetaTop('series') },
   { id:'rec', title:'Recommended for you', load: recommended }
 ];
 function renderHome(){
@@ -383,7 +385,7 @@ function renderHome(){
     let items = rowCache.get('home/'+h.id);
     if (!items){
       try { items = await h.load(); } catch(e){ items = []; }
-      if (!h.raw) items = (await Promise.all(items.slice(0, 30).map(checkItem))).filter(Boolean);
+      if (!h.raw) items = (await Promise.all(items.slice(0, 60).map(checkItem))).filter(Boolean).slice(0, 30);
       if (!h.raw) rowCache.set('home/'+h.id, items);
     }
     if (!box.isConnected) return;
