@@ -110,8 +110,11 @@ async function tmdbMatch(title, year, type) {
     const r = await getJSON(`https://api.themoviedb.org/3/search/${mt}?query=${encodeURIComponent(title)}&api_key=${TMDB_KEY}`);
     const yr = x => +((x.first_air_date || x.release_date || '').slice(0, 4)) || 0;
     const norm = t => (t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const list = (r.results || []).filter(x => !year || !yr(x) || yr(x) <= year + 1);
-    const m = list.find(x => norm(x.name || x.title) === norm(title) || norm(x.original_name || x.original_title) === norm(title)) || list[0];
+    const list = (r.results || []).filter(x => (!year || !yr(x) || yr(x) <= year + 1) && !/podcast/i.test(x.name || x.title || ''));
+    const exact = list.filter(x => norm(x.name || x.title) === norm(title) || norm(x.original_name || x.original_title) === norm(title));
+    // Several shows can share a title: take the one that started closest before the ceremony.
+    const close = x => year && yr(x) ? year - yr(x) : 99;
+    const m = exact.sort((a, b) => close(a) - close(b))[0] || list.find(x => close(x) >= -1 && close(x) <= 4);
     if (m) {
       const e = await getJSON(`https://api.themoviedb.org/3/${mt}/${m.id}/external_ids?api_key=${TMDB_KEY}`);
       if (e.imdb_id) hit = { id: e.imdb_id, name: m.name || m.title, poster: m.poster_path ? `https://image.tmdb.org/t/p/w342${m.poster_path}` : null, kind: type === 'movie' ? 'movie' : 'series' };
@@ -158,7 +161,9 @@ async function wikiAward(pages, type = 'series') {
     const hit = await tmdbMatch(r.title, r.year, type);
     if (!hit) continue;
     const prev = byId.get(hit.id);
-    byId.set(hit.id, { ...hit, year: prev ? Math.max(prev.year, r.year) : r.year, won: r.won || prev?.won || false });
+    const years = new Map(prev?.years || []);
+    years.set(r.year, (years.get(r.year) || false) || r.won);
+    byId.set(hit.id, { ...hit, year: prev ? Math.max(prev.year, r.year) : r.year, won: r.won || prev?.won || false, years });
   }
   return [...byId.values()].sort((a, b) => b.year - a.year || (b.won - a.won));
 }
@@ -176,14 +181,26 @@ async function awardCatalog(id, name, q, nominees, allCategories = false, type =
     if (!all.length) { keepOld(type, id); return; }
     await fixRecent(all);
     const PAGE = 100;
-    const tag = f => f.year ? `${f.won ? 'Winner' : 'Nominee'}, ${f.year}` : (f.won ? 'Winner' : 'Nominee');
+    const span = ys => { const a = [...ys].sort((x, y) => x - y); return a.length > 2 ? `${a[0]} to ${a[a.length - 1]}` : a.join(' and '); };
+    const tag = f => {
+      if (f.years && f.years.size > 1) {
+        const wins = [...f.years].filter(([, w]) => w).map(([y]) => y);
+        return (wins.length ? `Won ${span(wins)}. ` : '') + `Nominated ${span(f.years.keys())}.`;
+      }
+      return f.year ? `${f.won ? 'Winner' : 'Nominee'}, ${f.year}` : (f.won ? 'Winner' : 'Nominee');
+    };
     // Default view: the whole history, newest ceremony first, 100 per page (Stremio asks for skip=100, 200...).
     for (let i = 0; i < all.length; i += PAGE) {
       files[i === 0 ? `catalog/${type}/${id}.json` : `catalog/${type}/${id}/skip=${i}.json`] = all.slice(i, i + PAGE).map(f => meta(f, tag(f), type));
     }
-    const years = [...new Set(all.map(f => f.year).filter(Boolean))].sort((a, b) => b - a).map(String);
+    const yearsOf = f => f.years ? [...f.years.keys()] : [f.year];
+    const years = [...new Set(all.flatMap(yearsOf).filter(Boolean))].sort((a, b) => b - a).map(String);
     catalogs.push({ type, id, name, extra: [{ name: 'genre', options: years, isRequired: false }, { name: 'skip', isRequired: false }], genres: years });
-    for (const y of years) files[`catalog/${type}/${id}/genre=${y}.json`] = all.filter(f => String(f.year) === y).map(f => meta(f, tag(f), type));
+    // Picking a year shows that ceremony only, with that year's Winner or Nominee status.
+    for (const y of years) files[`catalog/${type}/${id}/genre=${y}.json`] = all.filter(f => yearsOf(f).map(String).includes(y))
+      .map(f => f.years ? { ...f, won: !!f.years.get(+y), year: +y, years: null } : f)
+      .sort((a, b) => b.won - a.won)
+      .map(f => meta(f, f.years === null ? `${f.won ? 'Winner' : 'Nominee'}, ${y}` : tag(f), type));
     console.log('built', id, all.length);
   } catch (e) { console.warn('skipped', id, e.message); keepOld(type, id); }
   await sleep(1500);
@@ -252,7 +269,7 @@ const emmyAll = new Map();
 for (const [id, name, pages, type] of EMMY_LISTS) {
   await awardCatalog(id, name, async () => {
     const list = await wikiAward(pages, type);
-    if (type === 'series') for (const f of list) { const p = emmyAll.get(f.id); emmyAll.set(f.id, p ? { ...p, won: p.won || f.won, year: Math.max(p.year, f.year) } : f); }
+    if (type === 'series') for (const f of list) { const p = emmyAll.get(f.id); const years = new Map(p?.years || []); for (const [y, w] of f.years || []) years.set(y, (years.get(y) || false) || w); emmyAll.set(f.id, p ? { ...p, won: p.won || f.won, year: Math.max(p.year, f.year), years } : { ...f, years }); }
     return list;
   }, true, false, type);
 }
