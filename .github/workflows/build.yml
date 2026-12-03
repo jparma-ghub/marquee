@@ -5,6 +5,9 @@ on:
     paths: ["app/**", "*.gradle.kts", "gradle.properties", ".github/workflows/build.yml"]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,3 +27,10 @@ jobs:
         with:
           name: Marquee-apk
           path: app/build/outputs/apk/release/*.apk
+      - name: Publish APK to the website (for the TV's Downloader app)
+        run: |
+          cp app/build/outputs/apk/release/*.apk docs/Marquee-TV.apk
+          git config user.name "Marquee bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add docs/Marquee-TV.apk
+          git commit -m "Publish Marquee TV APK" && git pull --rebase origin main && git push || true
