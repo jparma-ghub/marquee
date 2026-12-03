@@ -146,6 +146,7 @@ main{padding-bottom:60px}
   <span class="logo">Mar<b>quee</b></span>
   <button class="tab f" data-go="home">Home</button>
   <button class="tab f" data-go="library">Library</button>
+  <button class="tab f" data-go="browse">Browse</button>
   <button class="tab f" data-go="search">Search</button>
   <a class="tab f" href="./" style="text-decoration:none">Control panel</a>
   <button class="me f" id="meBtn" title="Switch profile"></button>
@@ -160,6 +161,25 @@ main{padding-bottom:60px}
   <div class="pagehead"><h2>Your library</h2><p id="libSub"></p></div>
   <div class="chips" id="libChips"></div>
   <div class="grid" id="libGrid"></div>
+</section>
+<style>
+.browse{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);gap:28px;padding:96px max(4vw,16px) 40px;align-items:start}
+.cats{position:sticky;top:84px;max-height:calc(100vh - 100px);overflow-y:auto;display:grid;gap:2px;padding-right:6px;scrollbar-width:thin}
+.cats h4{margin:16px 10px 6px;font-size:13px;color:var(--dim);font-weight:600}
+.cats h4:first-child{margin-top:0}
+.cat{text-align:left;padding:10px 12px;border-radius:10px;color:var(--dim);font-weight:600;font-size:15px}
+.cat.on{background:var(--panel);color:var(--ink)}
+.cat:focus{background:var(--ink);color:#0a0a0c;transform:none}
+.catview h2{font-size:clamp(28px,3vw,40px);margin:0 0 4px;line-height:1.05}
+.catview .grid{padding:18px 0}
+.years{display:flex;gap:8px;overflow-x:auto;padding:12px 0 2px;scrollbar-width:none}
+@media(max-width:760px){.browse{grid-template-columns:1fr}.cats{position:static;max-height:none;display:flex;overflow-x:auto}.cats h4{display:none}.cat{flex:none}}
+</style>
+<section class="view" id="v-browse">
+  <div class="browse">
+    <aside class="cats" id="cats"></aside>
+    <div class="catview"><h2 id="catTitle"></h2><p class="sample" id="catSub"></p><div class="years" id="catYears"></div><div class="grid" id="catGrid"></div></div>
+  </div>
 </section>
 <section class="view" id="v-search">
   <div class="pagehead"><h2>Search</h2><p>Searches every add-on you have installed.</p></div>
@@ -332,10 +352,46 @@ function go(v, push = true){
   if (push && v !== view) navStack.push(view); view = v;
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-'+v));
   document.querySelectorAll('#nav .tab').forEach(t => t.classList.toggle('on', t.dataset.go === v));
-  ({ home: renderHome, library: renderLibrary, search: () => focusFirst($('#v-search')) })[v](); window.scrollTo(0,0);
+  ({ home: renderHome, browse: renderBrowse, library: renderLibrary, search: () => focusFirst($('#v-search')) })[v](); window.scrollTo(0,0);
 }
+/* Home stays simple: continue, trending, recommended. Everything else lives in Browse. */
+const tmdbGet = path => json(`https://api.themoviedb.org/3/${path}${path.includes('?') ? '&' : '?'}api_key=${encodeURIComponent(tmdbKey)}`);
+async function cinemetaTop(type){ try { return ((await json(`https://v3-cinemeta.strem.io/catalog/${type}/top.json`)).metas || []).map(m => ({ ...m, type })); } catch(e){ return []; } }
+async function recommended(){
+  if (!tmdbKey) return [];
+  const recent = [...library.values()].filter(l => isImdb(l.item_id) && l.last_watched).sort((a,b) => b.last_watched.localeCompare(a.last_watched)).slice(0, 6);
+  const seen = new Set([...library.keys()]); const out = [];
+  const lists = await Promise.all(recent.map(async l => {
+    try { const f = await tmdbGet(`find/${l.item_id}?external_source=imdb_id`); const hit = (l.type === 'series' ? f.tv_results : f.movie_results)[0]; if (!hit) return [];
+      const mt = l.type === 'series' ? 'tv' : 'movie'; return ((await tmdbGet(`${mt}/${hit.id}/recommendations`)).results || []).slice(0, 8).map(x => tmdbItem(x, mt)); } catch(e){ return []; }
+  }));
+  for (let i = 0; i < 8; i++) for (const L of lists) { const x = L[i]; if (x && !seen.has(x.id)) { seen.add(x.id); out.push(x); } }
+  return out;
+}
+const HOME = [
+  { id:'continue', title:'Continue watching', wide:true, raw:true, load: async () => continueList() },
+  { id:'trend', title:'Trending this week', load: async () => tmdbKey ? (await tmdbGet('trending/all/week')).results.filter(x => x.media_type !== 'person').map(x => tmdbItem(x)) : [] },
+  { id:'tmov', title:'Trending movies', load: async () => tmdbKey ? (await tmdbGet('trending/movie/week')).results.map(x => tmdbItem(x, 'movie')) : cinemetaTop('movie') },
+  { id:'ttv', title:'Trending shows', load: async () => tmdbKey ? (await tmdbGet('trending/tv/week')).results.map(x => tmdbItem(x, 'tv')) : cinemetaTop('series') },
+  { id:'rec', title:'Recommended for you', load: recommended }
+];
 function renderHome(){
   const cw = continueList(); renderHero(cw[0]);
+  $('#rows').innerHTML = HOME.map(h => `<div id="home-${h.id}"></div>`).join('');
+  HOME.forEach(async h => {
+    const box = $('#home-'+h.id); if (!box) return;
+    let items = rowCache.get('home/'+h.id);
+    if (!items){
+      try { items = await h.load(); } catch(e){ items = []; }
+      if (!h.raw) items = (await Promise.all(items.slice(0, 30).map(checkItem))).filter(Boolean);
+      if (!h.raw) rowCache.set('home/'+h.id, items);
+    }
+    if (!box.isConnected) return;
+    box.innerHTML = shelf(h.title, items, h.wide);
+    if ($('#hero').dataset.empty && !h.raw && items[0]) renderHero(items[0], true);
+  });
+}
+function renderHomeOld(){
   const live = rows.filter(r => r.enabled);
   $('#rows').innerHTML = live.map((r,i) => `<div id="row${i}"></div>`).join('') || '<div class="empty">No rows yet. Add some in the control panel.</div>';
   live.forEach(async (r,i) => {
@@ -529,6 +585,8 @@ document.addEventListener('click', async e => {
     if (d.season){ curSeason = +d.season; document.querySelectorAll('[data-season]').forEach(x => x.classList.toggle('on', x === b)); renderEpisodes(); return; }
     if (d.close){ $('#'+d.close).classList.add('hide'); focusFirst(scope()); return; }
     if (d.lib){ libFilter = d.lib; renderLibrary(); return; }
+    if (d.cat){ const c = categories().flatMap(g => g.items).find(x => x.id === d.cat); if (c) showCategory(c); return; }
+    if (d.year){ showCategory(curCat, +d.year); return; }
     if (b.id === 'meBtn'){ renderWho(); return; }
     if (b.id === 'libToggle'){
       const old = library.get(cur.id) || { profile_id:P.id, item_id:cur.id, type:cur.type, name:cur.name, poster:cur.poster || '', background:cur.background || '', position_ms:0, duration_ms:0, watched:[] };
@@ -549,6 +607,86 @@ async function search(text){
     const tagged = await Promise.all(metas.map(async m => { try { const v = await availability(m.type, m.id); return { ...m, q: v.s === 'good' ? TIER[v.best] : STATUS[v.s] }; } catch(e){ return m; } }));
     tagged.sort((x, y) => (TIER.includes(y.q) ? 1 : 0) - (TIER.includes(x.q) ? 1 : 0));
     if (box.isConnected) box.innerHTML = shelf(`${c.type === 'series' ? 'Shows' : 'Movies'} · ${a.manifest.name}`, tagged); } catch(err){} });
+}
+
+/* ---------- Browse: categories on the left ---------- */
+/* Award lists come from Wikidata (free, updated by the Wikipedia community), linked to IMDb ids. */
+const AWARDS = { bestPicture:'Q102427', international:'Q105304', documentary:'Q111332', palme:'Q179808', lion:'Q209459', bear:'Q154590', bafta:'Q139184' };
+async function wikidataAward(q, nominees){
+  const key = 'mq_wd_' + q + (nominees ? 'n' : '');
+  try { const c = JSON.parse(localStorage.getItem(key)); if (c && Date.now() - c.t < 24 * 3600e3) return c.v; } catch(e){}
+  const won = `{ ?film p:P166 ?st. ?st ps:P166 wd:${q}. OPTIONAL { ?st pq:P585 ?d } BIND(true AS ?won) }`;
+  const nom = `{ ?film p:P1411 ?st. ?st ps:P1411 wd:${q}. OPTIONAL { ?st pq:P585 ?d } BIND(false AS ?won) }`;
+  const sparql = `SELECT ?imdb ?filmLabel ?year ?won WHERE { ${nominees ? won + ' UNION ' + nom : won} ?film wdt:P345 ?imdb. BIND(YEAR(?d) AS ?year) SERVICE wikibase:label { bd:serviceParam wikibase:language "en". } }`;
+  const r = await json('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(sparql));
+  const byId = new Map();
+  for (const b of r.results.bindings){
+    const id = b.imdb.value; if (!/^tt\d+$/.test(id)) continue;
+    const prev = byId.get(id); const won = b.won && b.won.value === 'true'; const year = b.year ? +b.year.value : 0;
+    if (!prev || won) byId.set(id, { id, type:'movie', name: b.filmLabel.value, poster:`https://images.metahub.space/poster/medium/${id}/img`, year: prev && !year ? prev.year : year || (prev && prev.year) || 0, won: won || (prev && prev.won) });
+  }
+  const v = [...byId.values()].sort((a,b) => b.year - a.year || (b.won ? 1 : 0) - (a.won ? 1 : 0));
+  try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), v })); } catch(e){}
+  return v;
+}
+const TMDB_GENRES = [[28,'Action'],[35,'Comedy'],[18,'Drama'],[80,'Crime'],[53,'Thriller'],[27,'Horror'],[878,'Sci-fi'],[10749,'Romance'],[16,'Animation'],[99,'Documentary']];
+const SERVICES = [[8,'Netflix'],[337,'Disney+'],[350,'Apple TV+'],[119,'Prime Video'],[531,'Paramount+'],[230,'Crave'],[1899,'Max']];
+async function tmdbPages(path, pages){ const out = []; for (let p = 1; p <= pages; p++){ const r = await tmdbGet(`${path}${path.includes('?') ? '&' : '?'}page=${p}`); out.push(...(r.results || [])); } return out; }
+function categories(){
+  const g = [];
+  g.push({ group:'Awards', items:[
+    { id:'osc-bp', title:'Oscars: Best Picture', sub:'Winners and nominees, by ceremony year', award:AWARDS.bestPicture, nominees:true },
+    { id:'osc-int', title:'Oscars: International Feature', sub:'Winners and nominees, by ceremony year', award:AWARDS.international, nominees:true },
+    { id:'osc-doc', title:'Oscars: Documentary', sub:'Winners and nominees', award:AWARDS.documentary, nominees:true },
+    { id:'palme', title:"Cannes: Palme d'Or", sub:'Every winner of the top prize at Cannes', award:AWARDS.palme },
+    { id:'lion', title:'Venice: Golden Lion', sub:'Every winner of the top prize at Venice', award:AWARDS.lion },
+    { id:'bear', title:'Berlin: Golden Bear', sub:'Every winner of the top prize at Berlin', award:AWARDS.bear },
+    { id:'bafta', title:'BAFTA: Best Film', sub:'British Academy winners', award:AWARDS.bafta }
+  ]});
+  if (tmdbKey){
+    g.push({ group:'Critics\' picks', items:[
+      { id:'top-mov', title:'Top rated movies', sub:'Highest rated of all time', load: async () => (await tmdbPages('movie/top_rated', 3)).map(x => tmdbItem(x, 'movie')) },
+      { id:'top-int', title:'Top rated international films', sub:'Highest rated films not in English', load: async () => (await tmdbPages('discover/movie?sort_by=vote_average.desc&vote_count.gte=800', 6)).filter(x => x.original_language !== 'en').map(x => tmdbItem(x, 'movie')) },
+      { id:'top-tv', title:'Top rated shows', sub:'Highest rated series of all time', load: async () => (await tmdbPages('tv/top_rated', 3)).map(x => tmdbItem(x, 'tv')) }
+    ]});
+    g.push({ group:'Streaming services', items: SERVICES.map(([id, n]) => ({ id:'svc-'+id, title:n, sub:`Popular on ${n} in Canada`, load: async () => {
+      const [tv, mv] = await Promise.all([tmdbPages(`discover/tv?with_watch_providers=${id}&watch_region=CA&sort_by=popularity.desc`, 2), tmdbPages(`discover/movie?with_watch_providers=${id}&watch_region=CA&sort_by=popularity.desc`, 2)]);
+      const out = []; for (let i = 0; i < Math.max(tv.length, mv.length); i++){ if (tv[i]) out.push(tmdbItem(tv[i], 'tv')); if (mv[i]) out.push(tmdbItem(mv[i], 'movie')); } return out; } })) });
+    g.push({ group:'Genres', items: TMDB_GENRES.map(([id, n]) => ({ id:'gen-'+id, title:n, sub:`Popular, well-reviewed ${n.toLowerCase()} movies`, load: async () => (await tmdbPages(`discover/movie?with_genres=${id}&sort_by=popularity.desc&vote_count.gte=300`, 3)).map(x => tmdbItem(x, 'movie')) })) });
+  }
+  const mine = rows.filter(r => !['continue','trending'].includes(r.kind) && !(r.kind === 'service' && !tmdbKey) && !(r.kind === 'tmdb_list' && !tmdbKey));
+  if (mine.length) g.push({ group:'Your lists', items: mine.map(r => ({ id:'row-'+r.id, title:r.title, sub:'Added in the control panel', load: () => rowItems(r), raw: r.kind === 'mylist' })) });
+  return g;
+}
+let curCat = null, curYear = null, catToken = 0;
+function renderBrowse(){
+  const groups = categories();
+  if (!curCat) curCat = groups[0].items[0];
+  $('#cats').innerHTML = groups.map(g => `<h4>${esc(g.group)}</h4>` + g.items.map(c => `<button class="cat f ${c.id === curCat.id ? 'on' : ''}" data-cat="${esc(c.id)}">${esc(c.title)}</button>`).join('')).join('');
+  showCategory(curCat);
+}
+async function showCategory(c, year){
+  curCat = c; const token = ++catToken;
+  document.querySelectorAll('.cat').forEach(b => b.classList.toggle('on', b.dataset.cat === c.id));
+  $('#catTitle').textContent = c.title; $('#catSub').textContent = c.sub || ''; $('#catYears').innerHTML = ''; $('#catGrid').innerHTML = '<div class="empty">Loading…</div>';
+  let items;
+  try {
+    if (c.award){
+      const all = await wikidataAward(c.award, c.nominees);
+      if (c.nominees){
+        const years = [...new Set(all.map(x => x.year).filter(Boolean))].sort((a,b) => b - a);
+        curYear = year || years[0];
+        $('#catYears').innerHTML = years.slice(0, 40).map(y => `<button class="chip f ${y === curYear ? 'on' : ''}" data-year="${y}">${y}</button>`).join('');
+        items = all.filter(x => x.year === curYear).map(x => ({ ...x, sub: x.won ? 'Winner' : '' }));
+      } else items = all.map(x => ({ ...x, sub: x.year ? String(x.year) : '' }));
+    } else items = await c.load();
+  } catch(e){ if (token === catToken) $('#catGrid').innerHTML = `<div class="empty">Couldn't load this list (${esc(e.message)}).</div>`; return; }
+  if (token !== catToken) return;
+  // Show titles as they're confirmed available in good quality, in list order.
+  $('#catGrid').innerHTML = ''; let shown = 0;
+  const checks = items.slice(0, 120).map(it => c.raw ? Promise.resolve(it) : checkItem(it));
+  for (const p of checks){ const ok = await p; if (token !== catToken) return; if (ok){ $('#catGrid').insertAdjacentHTML('beforeend', card(ok)); shown++; } }
+  if (!shown) $('#catGrid').innerHTML = '<div class="empty">Nothing in this list is available in good quality right now.</div>';
 }
 
 /* ---------- remote-style navigation ---------- */
