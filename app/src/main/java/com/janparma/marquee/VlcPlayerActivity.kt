@@ -11,6 +11,7 @@ import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -223,6 +224,26 @@ class VlcPlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_INFO -> { showOverlay(); return true }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    // Phone: tap the left third to go back 10 s, the right third to go forward 10 s, the middle to play/pause.
+    // Long-press anywhere for audio and subtitles.
+    private var downAt = 0L
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> downAt = event.eventTime
+            MotionEvent.ACTION_UP -> {
+                if (event.eventTime - downAt > 600) { chooseTracks(); return true }
+                val w = resources.displayMetrics.widthPixels
+                when {
+                    event.x < w / 3f -> player.time = maxOf(0L, player.time - 10_000)
+                    event.x > w * 2 / 3f -> player.time = minOf(maxOf(0L, player.length - 2000), player.time + 10_000)
+                    else -> if (player.isPlaying) player.pause() else player.play()
+                }
+                showOverlay()
+            }
+        }
+        return true
     }
 
     private fun text(sp: Float) = TextView(this).apply { setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, sp) }

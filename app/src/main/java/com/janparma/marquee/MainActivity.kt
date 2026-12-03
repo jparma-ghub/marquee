@@ -1,6 +1,10 @@
 package com.janparma.marquee
 
 import android.annotation.SuppressLint
+import android.app.UiModeManager
+import android.content.Context
+import android.content.res.Configuration
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -36,6 +40,10 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var web: WebView
     private var lastBack = 0L
+    private val tv by lazy {
+        (getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    }
 
     private val playerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val json = res.data?.getStringExtra("result") ?: JSONObject().put("positionMs", 0).put("durationMs", 0).put("ended", false).toString()
@@ -54,6 +62,10 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun version(): String = BuildConfig.VERSION_NAME
 
+        /** TV or phone: the website adjusts its layout and remote navigation for TVs only. */
+        @JavascriptInterface
+        fun isTv(): Boolean = tv
+
         @JavascriptInterface
         fun checkForUpdate() { runOnUiThread { Updater.check(this@MainActivity, manual = true) } }
     }
@@ -62,7 +74,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        hideSystemBars()
+        if (tv) hideSystemBars()
 
         web = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#0a0a0c"))
@@ -135,7 +147,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
+        if (hasFocus && tv) hideSystemBars()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
