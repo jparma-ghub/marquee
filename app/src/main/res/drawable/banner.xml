@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android TV home-screen banner: a lit marquee sign. 320x180dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#0A0A0C" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#E5383B" android:pathData="M40,50h240a10,10 0 0 1 10,10v60a10,10 0 0 1 -10,10h-240a10,10 0 0 1 -10,-10v-60a10,10 0 0 1 10,-10z" />
+    <path android:fillColor="#0A0A0C" android:pathData="M44,58h232v64h-232z" />
+    <!-- M -->
+    <path android:fillColor="#F3EFE7" android:pathData="M64,72h8l8,14l8,-14h8v36h-8v-22l-8,13l-8,-13v22h-8z" />
+    <!-- Q-ish ring -->
+    <path android:fillColor="#F3EFE7" android:pathData="M120,72a18,18 0 1 1 0,36a18,18 0 1 1 0,-36zM120,80a10,10 0 1 0 0,20a10,10 0 1 0 0,-20z" />
+    <!-- bars -->
+    <path android:fillColor="#F3EFE7" android:pathData="M152,84h112v6h-112zM152,98h80v6h-80z" />
+    <!-- bulbs -->
+    <path android:fillColor="#F3EFE7" android:pathData="M60,40a4,4 0 1 1 0,0.1zM100,40a4,4 0 1 1 0,0.1zM140,40a4,4 0 1 1 0,0.1zM180,40a4,4 0 1 1 0,0.1zM220,40a4,4 0 1 1 0,0.1zM260,40a4,4 0 1 1 0,0.1zM60,140a4,4 0 1 1 0,0.1zM100,140a4,4 0 1 1 0,0.1zM140,140a4,4 0 1 1 0,0.1zM180,140a4,4 0 1 1 0,0.1zM220,140a4,4 0 1 1 0,0.1zM260,140a4,4 0 1 1 0,0.1z" />
+</vector>

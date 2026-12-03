@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marquee</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0a0a0c;--panel:#16161a;--line:#2a2a31;--ink:#f3efe7;--dim:#a19d95;--red:#e5383b;--ok:#5bd38b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif}
+button{font:inherit;color:inherit;border:0;cursor:pointer;border-radius:10px;padding:11px 18px;background:#26262c;font-weight:600;min-height:44px}
+button.pri{background:var(--ink);color:#0a0a0c}
+button.ghost{background:none;color:var(--dim);padding:8px 10px;min-height:36px}
+button:focus-visible,input:focus,select:focus{outline:3px solid var(--ink);outline-offset:1px}
+input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:11px 13px;width:100%}
+label{display:grid;gap:6px;font-size:14px;color:var(--dim)}
+h1{font-size:clamp(32px,6vw,48px);line-height:1.05;margin:0;font-weight:800}h1 b{color:var(--red)}
+h2{font-size:22px;margin:0}
+p{margin:0}.dim{color:var(--dim)}.small{font-size:14px}
+.wrap{max-width:860px;margin:0 auto;padding:24px 18px 80px;display:grid;gap:20px}
+.box{background:var(--panel);border-radius:16px;padding:20px;display:grid;gap:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.hide{display:none!important}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header .sp{flex:1}
+nav{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+nav button{flex:none;background:none;color:var(--dim);border-radius:999px}
+nav button.on{background:var(--ink);color:#0a0a0c}
+.item{display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}
+.item .t{flex:1}
+.acts{display:flex;gap:2px;flex-wrap:wrap}
+@media(max-width:600px){.item.rw{flex-wrap:wrap}.item.rw .t{flex-basis:100%}}
+.item .t b{display:block}
+.tag{font-size:12px;font-weight:700;padding:2px 8px;border-radius:6px;background:#26262c;color:var(--dim);white-space:nowrap}
+.off{opacity:.45}
+.poster{width:44px;aspect-ratio:2/3;border-radius:6px;background:#26262c center/cover;flex:none}
+.bar{height:4px;border-radius:4px;background:#2a2a31;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--red)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#0a0a0c;padding:12px 18px;border-radius:12px;font-weight:700;max-width:92vw;text-align:center;z-index:9}
+.dot{width:26px;height:26px;border-radius:8px;display:inline-block;vertical-align:middle}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <section id="auth" class="box hide">
+    <h1>Mar<b>quee</b></h1>
+    <p class="dim">Sign in to manage your TV app from any phone or laptop. Changes appear on your TV within seconds.</p>
+    <label>Email<input id="em" type="email" autocomplete="username"></label>
+    <label>Password<input id="pw" type="password" autocomplete="current-password"></label>
+    <div class="row"><button class="pri" id="signIn">Sign in</button><button id="signUp">Create account</button></div>
+    <p id="authMsg" class="small dim" role="status"></p>
+  </section>
+
+  <section id="app" class="hide" style="display:grid;gap:20px">
+    <header>
+      <h1 style="font-size:28px">Mar<b>quee</b></h1>
+      <span class="sp"></span>
+      <select id="profSel" style="width:auto"></select>
+      <button class="ghost" id="signOut">Sign out</button>
+    </header>
+    <nav id="tabs">
+      <button data-tab="rows" class="on">Home rows</button>
+      <button data-tab="addons">Add-ons</button>
+      <button data-tab="library">Library</button>
+      <button data-tab="import">Import from Stremio</button>
+      <button data-tab="settings">Settings</button>
+      <button data-tab="profiles">Profiles</button>
+    </nav>
+
+    <div data-pane="rows" class="pane" style="display:grid;gap:20px">
+      <div class="box"><h2>Your home screen</h2><p class="dim small">Top to bottom, exactly as the TV shows it. Use the arrows to reorder.</p><div id="rowList"></div></div>
+      <div class="box">
+        <h2>Add a row</h2>
+        <label>Kind of row<select id="newKind">
+          <option value="service">Streaming service (popular on Netflix, Disney+…)</option>
+          <option value="list">Letterboxd or IMDb list</option>
+          <option value="tmdb_list">TMDB list</option>
+          <option value="catalog">Catalog from one of my add-ons</option>
+          <option value="mylist">My own list (add titles from the TV)</option>
+          <option value="trending">Trending this week</option>
+          <option value="continue">Continue watching</option>
+        </select></label>
+        <div id="kindForm"></div>
+        <div class="row"><button class="pri" id="addRow">Add row</button></div>
+        <p id="rowMsg" class="small dim" role="status"></p>
+      </div>
+    </div>
+
+    <div data-pane="addons" class="pane hide" style="display:grid;gap:20px">
+      <div class="box"><h2>Installed add-ons</h2><div id="addonList"></div></div>
+      <div class="box">
+        <h2>Install an add-on</h2>
+        <p class="dim small">Paste any Stremio-compatible add-on link (it usually ends in manifest.json).</p>
+        <div class="row"><input id="addonUrl" placeholder="https://…/manifest.json" style="flex:1"><button class="pri" id="installAddon">Install</button></div>
+      </div>
+    </div>
+
+    <div data-pane="library" class="pane hide"><div class="box"><h2>Library and progress</h2><div id="libList"></div></div></div>
+
+    <div data-pane="import" class="pane hide">
+      <div class="box">
+        <h2>Import from Stremio</h2>
+        <p class="dim small">Copies your Stremio add-ons, library and watch progress into Marquee. Marquee keeps its own copy, so it keeps working if you disconnect. If the import fails here, use Settings > Import from Stremio on the TV instead.</p>
+        <div id="stLinked" class="hide"><p id="stLine"></p></div>
+        <div class="two" id="stForm"><label>Stremio email<input id="sem" type="email"></label><label>Stremio password<input id="spw" type="password"></label></div>
+        <label>Keep syncing<select id="stSync"><option value="yes">Send my Marquee progress back to Stremio too</option><option value="no">No, import once</option></select></label>
+        <div class="row"><button class="pri" id="stImport">Import</button><button id="stUnlink" class="hide">Disconnect Stremio</button></div>
+        <p id="stMsg" class="small dim" role="status"></p>
+      </div>
+    </div>
+
+    <div data-pane="settings" class="pane hide" style="display:grid;gap:20px">
+      <div class="box">
+        <h2>Streaming service rows</h2>
+        <p class="dim small">Paste a free TMDB API key (themoviedb.org > Settings > API, "API Key"). Needed for streaming-service, trending and TMDB list rows.</p>
+        <label>TMDB API key<input id="tmdb"></label>
+      </div>
+      <div class="box">
+        <h2>Subtitles <span class="dim small" id="profName2"></span></h2>
+        <div class="two">
+          <label>Language<select id="sLang"><option value="eng">English</option><option value="fre">French</option><option value="spa">Spanish</option><option value="per">Farsi</option><option value="por">Portuguese</option><option value="ita">Italian</option><option value="ger">German</option></select></label>
+          <label>Size<select id="sSize"><option value="0.8">Small</option><option value="1">Medium</option><option value="1.25">Large</option><option value="1.5">Extra large</option></select></label>
+          <label>Colour<select id="sColor"><option value="#ffffff">White</option><option value="#ffe066">Yellow</option><option value="#9be7ff">Light blue</option></select></label>
+          <label>Background<select id="sBg"><option value="none">None (outline)</option><option value="soft">Soft box</option><option value="solid">Solid black</option></select></label>
+        </div>
+      </div>
+      <div class="box">
+        <h2>Skipping</h2>
+        <p class="dim small">Timestamps come from TheIntroDB. "Automatic" skips without asking; otherwise a Skip button appears.</p>
+        <div class="two">
+          <label>Intros<select id="skIntro"><option value="false">Show Skip button</option><option value="true">Skip automatically</option></select></label>
+          <label>Recaps<select id="skRecap"><option value="false">Show Skip button</option><option value="true">Skip automatically</option></select></label>
+          <label>End credits<select id="skCredits"><option value="false">Show Next episode button</option><option value="true">Go to next episode automatically</option></select></label>
+          <label>Backup player<select id="sHand"><option value="auto">Automatic</option><option value="com.brouken.player">Just Player</option><option value="org.videolan.vlc">VLC</option></select></label>
+        </div>
+      </div>
+    </div>
+
+    <div data-pane="profiles" class="pane hide" style="display:grid;gap:20px">
+      <div class="box"><h2>Profiles</h2><div id="profList"></div></div>
+      <div class="box"><h2>Add a profile</h2><div class="row"><input id="newProf" placeholder="Name" style="flex:1"><button class="pri" id="addProf">Add</button></div></div>
+    </div>
+  </section>
+</div>
+<div id="toast" class="hide" role="status"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
+<script>
+{
+/* ====== Put your Supabase details here ====== */
+const SUPABASE_URL = 'https://nxhadekitvzoibeoouyt.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_WH7WGbcdOBbP9nh1LfZGMQ_eZN9pyKa';
+/* ============================================ */
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const PROVIDERS = [[8,'Netflix'],[337,'Disney+'],[350,'Apple TV+'],[531,'Paramount+'],[119,'Prime Video'],[230,'Crave'],[15,'Hulu'],[1899,'Max']];
+const COLORS = ['#e5383b','#5bd38b','#7aa7ff','#f2c14e','#c792ea','#ff9f6b'];
+const DEFAULT_ADDONS = ['https://v3-cinemeta.strem.io/manifest.json','https://opensubtitles-v3.strem.io/manifest.json'];
+let user = null, profiles = [], P = null, addons = [], rows = [], settings = null;
+
+let tt; function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.remove('hide'); clearTimeout(tt); tt = setTimeout(() => t.classList.add('hide'), 3500); }
+async function q(p){ const { data, error } = await p; if (error) throw new Error(error.message); return data; }
+
+/* ---------- auth ---------- */
+async function boot(){
+  const { data } = await sb.auth.getSession();
+  if (data.session){ user = data.session.user; await enter(); } else $('#auth').classList.remove('hide');
+}
+$('#signIn').onclick = async () => {
+  const { data, error } = await sb.auth.signInWithPassword({ email: $('#em').value.trim(), password: $('#pw').value });
+  if (error){ $('#authMsg').textContent = error.message; return; }
+  user = data.user; await enter();
+};
+$('#signUp').onclick = async () => {
+  const { data, error } = await sb.auth.signUp({ email: $('#em').value.trim(), password: $('#pw').value });
+  if (error){ $('#authMsg').textContent = error.message; return; }
+  if (!data.session){ $('#authMsg').textContent = 'Check your email to confirm, then sign in. (Turn off "Confirm email" in Supabase to skip this.)'; return; }
+  user = data.user; await enter();
+};
+$('#signOut').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+
+async function enter(){
+  $('#auth').classList.add('hide'); $('#app').classList.remove('hide');
+  settings = (await q(sb.from('settings').select('*').maybeSingle())) || (await q(sb.from('settings').insert({}).select().single()));
+  $('#tmdb').value = settings.tmdb_key || '';
+  profiles = await q(sb.from('profiles').select('*').order('position'));
+  if (!profiles.length) profiles = [await createProfile((user.email || 'Me').split('@')[0])];
+  const last = localStorage.getItem('mq_prof');
+  await pickProfile((profiles.find(p => p.id === last) || profiles[0]).id);
+}
+
+/* ---------- profiles ---------- */
+async function createProfile(name){
+  const p = await q(sb.from('profiles').insert({ name: name[0].toUpperCase() + name.slice(1), color: COLORS[profiles.length % COLORS.length], position: profiles.length }).select().single());
+  await ensureDefaults(p);
+  return p;
+}
+async function fetchManifest(url){ const r = await fetch(url); if (!r.ok) throw new Error('HTTP '+r.status); const m = await r.json(); if (!m.id || !m.resources) throw new Error('Not an add-on manifest'); return m; }
+async function ensureDefaults(p){
+  const have = await q(sb.from('addons').select('id').eq('profile_id', p.id));
+  if (!have.length){
+    let pos = 0;
+    for (const u of DEFAULT_ADDONS){ try { await q(sb.from('addons').insert({ profile_id:p.id, transport_url:u, manifest: await fetchManifest(u), position: pos++ })); } catch(e){} }
+  }
+  const hr = await q(sb.from('home_rows').select('id').eq('profile_id', p.id));
+  if (!hr.length){
+    const def = [['continue','Continue watching',{}],['trending','Trending this week',{}],
+      ...PROVIDERS.slice(0,6).map(([id,n]) => ['service','Popular on '+n,{ provider:id }]),
+      ['catalog','Popular movies',{ addon:DEFAULT_ADDONS[0], type:'movie', id:'top' }],
+      ['catalog','Popular shows',{ addon:DEFAULT_ADDONS[0], type:'series', id:'top' }]];
+    await q(sb.from('home_rows').insert(def.map(([kind,title,config],i) => ({ profile_id:p.id, kind, title, config, position:i }))));
+  }
+}
+async function pickProfile(id){
+  P = profiles.find(p => p.id === id); localStorage.setItem('mq_prof', id);
+  $('#profSel').innerHTML = profiles.map(p => `<option value="${esc(p.id)}" ${p.id===id?'selected':''}>${esc(p.name)}</option>`).join('');
+  await ensureDefaults(P);
+  await loadProfileData();
+}
+$('#profSel').onchange = e => pickProfile(e.target.value);
+async function loadProfileData(){
+  addons = await q(sb.from('addons').select('*').eq('profile_id', P.id).order('position'));
+  rows = await q(sb.from('home_rows').select('*').eq('profile_id', P.id).order('position'));
+  renderRows(); renderAddons(); renderKindForm(); renderSettings(); renderImport(); renderProfiles();
+  if (!$('[data-pane=library]').classList.contains('hide')) renderLibrary();
+}
+
+/* ---------- tabs ---------- */
+$('#tabs').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('hide', p.dataset.pane !== b.dataset.tab));
+  if (b.dataset.tab === 'library') renderLibrary();
+};
+
+/* ---------- home rows ---------- */
+const KIND = { continue:'Continue', trending:'Trending', service:'Streaming', tmdb_list:'TMDB list', catalog:'Add-on', mylist:'My list' };
+function renderRows(){
+  $('#rowList').innerHTML = rows.map((r,i) => `<div class="item rw ${r.enabled ? '' : 'off'}">
+    <div class="t"><b>${esc(r.title)}</b><span class="tag">${esc(KIND[r.kind] || r.kind)}</span></div><div class="acts">
+    <button class="ghost" data-mv="${i}|-1" aria-label="Move up" ${i===0?'disabled':''}>↑</button>
+    <button class="ghost" data-mv="${i}|1" aria-label="Move down" ${i===rows.length-1?'disabled':''}>↓</button>
+    <button class="ghost" data-tog="${i}">${r.enabled ? 'Hide' : 'Show'}</button>
+    <button class="ghost" data-ren="${i}">Rename</button>
+    <button class="ghost" data-del="${i}">Remove</button></div></div>`).join('') || '<p class="dim">No rows yet.</p>';
+}
+$('#rowList').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  try {
+    if (d.mv){ const [i, dir] = d.mv.split('|').map(Number); const j = i + dir; [rows[i], rows[j]] = [rows[j], rows[i]];
+      await Promise.all(rows.map((r,k) => r.position === k ? null : q(sb.from('home_rows').update({ position:k, updated_at:new Date().toISOString() }).eq('id', r.id)).then(() => r.position = k)));
+    }
+    if (d.tog){ const r = rows[+d.tog]; r.enabled = !r.enabled; await q(sb.from('home_rows').update({ enabled:r.enabled, updated_at:new Date().toISOString() }).eq('id', r.id)); }
+    if (d.ren){ const r = rows[+d.ren]; b.outerHTML = `<input value="${esc(r.title)}" data-renin="${+d.ren}" style="max-width:220px">`; const inp = $(`[data-renin="${+d.ren}"]`); inp.focus(); inp.onchange = async () => { r.title = inp.value.trim() || r.title; await q(sb.from('home_rows').update({ title:r.title, updated_at:new Date().toISOString() }).eq('id', r.id)); renderRows(); }; return; }
+    if (d.del){ const r = rows.splice(+d.del, 1)[0]; await q(sb.from('home_rows').delete().eq('id', r.id)); }
+    renderRows();
+  } catch(err){ toast(err.message); }
+};
+function catalogOptions(){
+  const out = [];
+  addons.forEach(a => (a.manifest.catalogs || []).forEach(c => {
+    if ((c.extra || []).some(x => x.isRequired) || (c.extraRequired || []).length) return;
+    out.push({ addon:a.transport_url, type:c.type, id:c.id, label:`${c.name || c.id} (${c.type}) · ${a.manifest.name}` });
+  }));
+  return out;
+}
+function renderKindForm(){
+  const k = $('#newKind').value; let h = '';
+  if (k === 'service') h = `<label>Service<select id="kProv">${PROVIDERS.map(([id,n]) => `<option value="${id}">${n}</option>`).join('')}</select></label><label>Show<select id="kMt"><option value="tv">Shows</option><option value="movie">Movies</option></select></label>`;
+  if (k === 'tmdb_list') h = `<label>TMDB list link<input id="kTmdb" placeholder="https://www.themoviedb.org/list/12345"></label>`;
+  if (k === 'catalog') h = `<label>Catalog<select id="kCat">${catalogOptions().map((c,i) => `<option value="${i}">${esc(c.label)}</option>`).join('')}</select></label>`;
+  if (k === 'mylist') h = `<label>List name<input id="kName" placeholder="Weekend movies"></label>`;
+  if (k === 'list') h = `<p class="dim small">Letterboxd and IMDb lists come in through a free list add-on:</p>
+    <p class="small">1. Set up <a href="https://stremboxd.com/configure" style="color:var(--ink)">Stremboxd</a> or <a href="https://stremio-addons.net/addons/multiboxd" style="color:var(--ink)">Multiboxd</a> (Letterboxd lists), or <a href="https://stremio-addons.net/addons/matchletter-watch-together" style="color:var(--ink)">MatchLetter</a> (Letterboxd and IMDb lists). Paste your list links there and copy the add-on link it gives you.<br>2. Paste that add-on link below. Every list in it becomes its own row.</p>
+    <label>Add-on link<input id="kListAddon" placeholder="https://…/manifest.json"></label>`;
+  $('#kindForm').innerHTML = h;
+}
+$('#newKind').onchange = renderKindForm;
+$('#addRow').onclick = async () => {
+  const k = $('#newKind').value, msg = $('#rowMsg'); msg.textContent = '';
+  try {
+    let add = [];
+    if (k === 'service'){ const id = +$('#kProv').value, mt = $('#kMt').value; add.push(['service', `Popular on ${PROVIDERS.find(p => p[0]===id)[1]}${mt==='movie' ? ' (movies)' : ''}`, { provider:id, media:mt }]); }
+    if (k === 'tmdb_list'){
+      const m = $('#kTmdb').value.match(/list\/(\d+)/) || $('#kTmdb').value.match(/^(\d+)$/); if (!m) throw new Error('Paste a link like themoviedb.org/list/12345');
+      let title = 'TMDB list';
+      if (settings.tmdb_key){ try { const r = await (await fetch(`https://api.themoviedb.org/3/list/${m[1]}?api_key=${encodeURIComponent(settings.tmdb_key)}`)).json(); if (r.name) title = r.name; } catch(e){} }
+      add.push(['tmdb_list', title, { listId:m[1] }]);
+    }
+    if (k === 'catalog'){ const c = catalogOptions()[+$('#kCat').value]; if (!c) throw new Error('Install an add-on with catalogs first'); add.push(['catalog', c.label.split(' · ')[0].replace(/ \((movie|series)\)/, m => m.includes('series') ? ' · Shows' : ' · Movies'), { addon:c.addon, type:c.type, id:c.id }]); }
+    if (k === 'mylist'){ const n = $('#kName').value.trim(); if (!n) throw new Error('Give the list a name'); add.push(['mylist', n, { items:[] }]); }
+    if (k === 'trending') add.push(['trending','Trending this week',{}]);
+    if (k === 'continue') add.push(['continue','Continue watching',{}]);
+    if (k === 'list'){
+      const a = await installAddon($('#kListAddon').value);
+      (a.manifest.catalogs || []).filter(c => !(c.extra || []).some(x => x.isRequired)).forEach(c => add.push(['catalog', c.name || c.id, { addon:a.transport_url, type:c.type, id:c.id }]));
+      if (!add.length) throw new Error('That add-on has no lists yet');
+    }
+    const ins = await q(sb.from('home_rows').insert(add.map(([kind,title,config],i) => ({ profile_id:P.id, kind, title, config, position: rows.length + i }))).select());
+    rows.push(...ins); renderRows(); msg.textContent = `Added ${ins.length} row${ins.length>1?'s':''}. It's on your TV now.`;
+  } catch(err){ msg.textContent = err.message; }
+};
+
+/* ---------- add-ons ---------- */
+async function installAddon(url){
+  url = url.trim().replace(/^stremio:\/\//, 'https://'); if (!url) throw new Error('Paste an add-on link');
+  if (!/manifest\.json(\?.*)?$/.test(url)) url = url.replace(/\/$/, '') + '/manifest.json';
+  const ex = addons.find(a => a.transport_url === url); if (ex) return ex;
+  const m = await fetchManifest(url);
+  const a = await q(sb.from('addons').insert({ profile_id:P.id, transport_url:url, manifest:m, position:addons.length }).select().single());
+  addons.push(a); renderAddons(); renderKindForm(); return a;
+}
+function renderAddons(){
+  $('#addonList').innerHTML = addons.map((a,i) => `<div class="item"><div class="t"><b>${esc(a.manifest.name || a.manifest.id)}</b><span class="dim small">${esc((a.manifest.resources || []).map(r => typeof r === 'string' ? r : r.name).join(', '))}</span></div><button class="ghost" data-rm="${i}">Remove</button></div>`).join('') || '<p class="dim">No add-ons.</p>';
+}
+$('#addonList').onclick = async e => { const b = e.target.closest('[data-rm]'); if (!b) return; const a = addons.splice(+b.dataset.rm, 1)[0]; await q(sb.from('addons').delete().eq('id', a.id)); renderAddons(); renderKindForm(); };
+$('#installAddon').onclick = async () => { try { const a = await installAddon($('#addonUrl').value); $('#addonUrl').value = ''; toast('Installed '+a.manifest.name); } catch(e){ toast(e.message); } };
+
+/* ---------- library ---------- */
+async function renderLibrary(){
+  const lib = await q(sb.from('library').select('*').eq('profile_id', P.id).order('last_watched', { ascending:false, nullsFirst:false }).limit(500));
+  $('#libList').innerHTML = lib.map(l => { const pct = l.duration_ms ? Math.min(100, l.position_ms / l.duration_ms * 100) : 0; const ep = (l.video_id || '').split(':');
+    return `<div class="item"><div class="poster" style="background-image:url('${esc(l.poster)}')"></div><div class="t"><b>${esc(l.name)}</b><span class="dim small">${l.type === 'series' && ep.length === 3 ? `S${esc(ep[1])} E${esc(ep[2])} · ` : ''}${l.in_library ? 'In library' : 'Watched'}${l.last_watched ? ' · ' + new Date(l.last_watched).toLocaleDateString() : ''}</span>${pct ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div><button class="ghost" data-lrm="${esc(l.item_id)}">Remove</button></div>`; }).join('') || '<p class="dim">Nothing yet. Import from Stremio or start watching on the TV.</p>';
+}
+$('#libList').onclick = async e => { const b = e.target.closest('[data-lrm]'); if (!b) return; await q(sb.from('library').delete().eq('profile_id', P.id).eq('item_id', b.dataset.lrm)); renderLibrary(); };
+
+/* ---------- Stremio import ---------- */
+function renderImport(){
+  const s = P.stremio;
+  $('#stLinked').classList.toggle('hide', !s); $('#stForm').classList.toggle('hide', !!s); $('#stUnlink').classList.toggle('hide', !s);
+  $('#stLine').textContent = s ? `Connected to ${s.email}${s.lastImport ? ', last import ' + new Date(s.lastImport).toLocaleString() : ''}.` : '';
+  $('#stSync').value = s && s.sync ? 'yes' : (s ? 'no' : 'yes');
+  $('#stImport').textContent = s ? 'Import again' : 'Import';
+}
+async function stremio(method, body){
+  const r = await fetch('https://api.strem.io/api/' + method, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json(); if (j.error) throw new Error(j.error.message || 'Stremio error'); return j.result;
+}
+$('#stImport').onclick = async () => {
+  const msg = $('#stMsg');
+  try {
+    if (!P.stremio){ msg.textContent = 'Signing in to Stremio…'; const r = await stremio('login', { type:'Login', email:$('#sem').value.trim(), password:$('#spw').value, facebook:false }); P.stremio = { authKey:r.authKey, email:$('#sem').value.trim(), sync: $('#stSync').value === 'yes' }; $('#spw').value = ''; }
+    msg.textContent = 'Copying add-ons and library…';
+    const k = P.stremio.authKey;
+    const [ac, lib] = await Promise.all([ stremio('addonCollectionGet', { type:'AddonCollectionGet', authKey:k, update:true }), stremio('datastoreGet', { authKey:k, collection:'libraryItem', ids:[], all:true }) ]);
+    let na = 0;
+    for (const a of (ac.addons || [])){ if (!a.manifest || !a.transportUrl || addons.some(x => x.transport_url === a.transportUrl)) continue; try { addons.push(await q(sb.from('addons').insert({ profile_id:P.id, transport_url:a.transportUrl, manifest:a.manifest, position:addons.length }).select().single())); na++; } catch(e){} }
+    const recs = (lib || []).filter(it => it.type !== 'other' && it._id).map(it => ({ profile_id:P.id, item_id:it._id, type:it.type, name:it.name || '', poster:it.poster || '', background:it.background || '',
+      in_library: !it.removed && !it.temp, video_id: it.state?.video_id || null, position_ms: Math.round(it.state?.timeOffset || 0), duration_ms: Math.round(it.state?.duration || 0),
+      last_watched: it.state?.lastWatched || null, updated_at: it._mtime || new Date().toISOString() }));
+    for (let i = 0; i < recs.length; i += 300) await q(sb.from('library').upsert(recs.slice(i, i+300), { onConflict:'profile_id,item_id' }));
+    P.stremio.lastImport = new Date().toISOString(); P.stremio.sync = $('#stSync').value === 'yes';
+    await q(sb.from('profiles').update({ stremio:P.stremio }).eq('id', P.id));
+    msg.textContent = `Imported ${na} add-ons and ${recs.length} library titles with watch progress.`; renderImport(); renderAddons(); renderKindForm();
+  } catch(err){ msg.textContent = 'Import failed here (' + err.message + '). Try Settings > Import from Stremio on the TV.'; if (P.stremio && !P.stremio.lastImport) P.stremio = null; }
+};
+$('#stSync').onchange = async e => { if (!P.stremio) return; P.stremio.sync = e.target.value === 'yes'; await q(sb.from('profiles').update({ stremio:P.stremio }).eq('id', P.id)); };
+$('#stUnlink').onclick = async () => { P.stremio = null; await q(sb.from('profiles').update({ stremio:null }).eq('id', P.id)); renderImport(); toast('Stremio disconnected. Your library stays in Marquee.'); };
+
+/* ---------- settings ---------- */
+function renderSettings(){
+  const pr = P.prefs || {}; const s = pr.subs || {}; const sk = pr.autoSkip || {};
+  $('#profName2').textContent = '· ' + P.name;
+  $('#sLang').value = s.lang || 'eng'; $('#sSize').value = s.size || '1'; $('#sColor').value = s.color || '#ffffff'; $('#sBg').value = s.bg || 'soft';
+  $('#skIntro').value = String(!!sk.intro); $('#skRecap').value = String(!!sk.recap); $('#skCredits').value = String(!!sk.credits); $('#sHand').value = pr.hand || 'auto';
+}
+document.addEventListener('change', async e => {
+  const id = e.target.id; if (!P) return;
+  if (id === 'tmdb'){ settings.tmdb_key = e.target.value.trim(); await q(sb.from('settings').update({ tmdb_key:settings.tmdb_key, updated_at:new Date().toISOString() }).eq('user_id', user.id)); toast('Saved'); return; }
+  const map = { sLang:['subs','lang'], sSize:['subs','size'], sColor:['subs','color'], sBg:['subs','bg'], skIntro:['autoSkip','intro'], skRecap:['autoSkip','recap'], skCredits:['autoSkip','credits'] };
+  const pr = P.prefs = P.prefs || {};
+  if (map[id]){ const [g,k] = map[id]; pr[g] = pr[g] || {}; pr[g][k] = g === 'autoSkip' ? e.target.value === 'true' : e.target.value; }
+  else if (id === 'sHand') pr.hand = e.target.value; else return;
+  await q(sb.from('profiles').update({ prefs:pr }).eq('id', P.id)); toast('Saved');
+});
+
+/* ---------- profiles tab ---------- */
+function renderProfiles(){
+  $('#profList').innerHTML = profiles.map((p,i) => `<div class="item"><span class="dot" style="background:${esc(p.color)}"></span><div class="t"><b>${esc(p.name)}</b></div><button class="ghost" data-pren="${i}">Rename</button><button class="ghost" data-pcol="${i}">Colour</button>${profiles.length > 1 ? `<button class="ghost" data-pdel="${i}">Delete</button>` : ''}</div>`).join('');
+}
+$('#profList').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.pcol){ const p = profiles[+d.pcol]; p.color = COLORS[(COLORS.indexOf(p.color) + 1) % COLORS.length]; await q(sb.from('profiles').update({ color:p.color }).eq('id', p.id)); renderProfiles(); }
+  if (d.pren){ const p = profiles[+d.pren]; b.outerHTML = `<input value="${esc(p.name)}" id="prIn" style="max-width:200px">`; const inp = $('#prIn'); inp.focus(); inp.onchange = async () => { p.name = inp.value.trim() || p.name; await q(sb.from('profiles').update({ name:p.name }).eq('id', p.id)); renderProfiles(); $('#profSel').innerHTML = profiles.map(x => `<option value="${esc(x.id)}" ${x.id===P.id?'selected':''}>${esc(x.name)}</option>`).join(''); }; }
+  if (d.pdel){ const p = profiles[+d.pdel]; if (b.textContent !== 'Tap again to delete'){ b.textContent = 'Tap again to delete'; return; } await q(sb.from('profiles').delete().eq('id', p.id)); profiles.splice(+d.pdel, 1); if (P.id === p.id) await pickProfile(profiles[0].id); else renderProfiles(); }
+};
+$('#addProf').onclick = async () => { const n = $('#newProf').value.trim(); if (!n) return; try { const p = await createProfile(n); profiles.push(p); $('#newProf').value = ''; await pickProfile(p.id); toast('Profile added'); } catch(e){ toast(e.message); } };
+
+boot().catch(e => { $('#auth').classList.remove('hide'); $('#authMsg').textContent = SUPABASE_URL.startsWith('PASTE') ? 'Setup needed: add your Supabase URL and key at the top of this file.' : e.message; });
+}
+</script>
+</body>
+</html>
