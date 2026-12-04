@@ -1,0 +1,68 @@
+name: Build Marquee (Nuvio fork)
+
+on:
+  push:
+    branches: [nuvio-tv]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: marquee-nuvio-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Prepare keys
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+          MARQUEE_KEYSTORE: ${{ secrets.MARQUEE_KEYSTORE }}
+          MARQUEE_KEY_PASSWORD: ${{ secrets.MARQUEE_KEY_PASSWORD }}
+        run: |
+          echo "TMDB_API_KEY=$TMDB_KEY" > local.properties
+          touch local.dev.properties
+          echo "MARQUEE_VERSION_CODE=$((2000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          if [ -n "$MARQUEE_KEYSTORE" ]; then
+            echo "$MARQUEE_KEYSTORE" | base64 -d > "$RUNNER_TEMP/marquee.jks"
+            {
+              echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/marquee.jks"
+              echo "NUVIO_RELEASE_KEY_ALIAS=marquee"
+              echo "NUVIO_RELEASE_KEY_PASSWORD=$MARQUEE_KEY_PASSWORD"
+              echo "NUVIO_RELEASE_STORE_PASSWORD=$MARQUEE_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+          else
+            echo "CI_USE_DEBUG_SIGNING=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Fetch native sidecars
+        run: |
+          python3 native/usenet/scripts/fetch_prebuilts.py
+          python3 native/usenet/scripts/check_prebuilts.py
+
+      - name: Build APK
+        run: ./gradlew :app:assembleFullRelease --stacktrace
+
+      - name: Publish to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d=app/build/outputs/apk/full/release
+          ls -la $d
+          mkdir out
+          cp $d/*universal*.apk out/Marquee-Nuvio.apk
+          cp $d/*armeabi-v7a*.apk out/Marquee-Nuvio-arm32.apk || true
+          cp $d/*arm64-v8a*.apk out/Marquee-Nuvio-arm64.apk || true
+          gh release view nuvio-latest >/dev/null 2>&1 || gh release create nuvio-latest --target nuvio-tv --title "Marquee (Nuvio fork)" --notes "Latest build of the Marquee fork of NuvioTV (GPL-3.0). Source: nuvio-tv branch."
+          gh release upload nuvio-latest out/*.apk --clobber
