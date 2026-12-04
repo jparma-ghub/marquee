@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stremio to Trakt import</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f0f14; --card:#1a1a22; --line:#2a2a35; --text:#f3efe7; --muted:#a19d95; --accent:#7b5bf5; --ok:#5bd38b; --bad:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 1.7rem; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; margin-bottom: 18px; }
+  section.off { opacity: .45; pointer-events: none; }
+  h2 { font-size: 1.1rem; margin: 0 0 10px; display:flex; gap:10px; align-items:center; }
+  .num { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); display:inline-flex; align-items:center; justify-content:center; font-size:.85rem; font-weight:700; flex:none; }
+  .done .num { background: var(--ok); color:#0f0f14; }
+  p { margin: 6px 0 12px; }
+  ol { margin: 6px 0 12px; padding-left: 20px; }
+  li { margin-bottom: 4px; }
+  label { display:block; font-size:.9rem; color: var(--muted); margin: 10px 0 4px; }
+  input[type=text], input[type=email], input[type=password] { width:100%; padding: 10px 12px; border-radius: 10px; border:1px solid var(--line); background:#111118; color:var(--text); font-size:1rem; }
+  button { margin-top: 14px; padding: 11px 20px; border-radius: 999px; border: 0; background: var(--accent); color: #fff; font-weight: 700; font-size: 1rem; cursor: pointer; }
+  button.secondary { background: #2a2a35; }
+  button:disabled { opacity: .5; cursor: default; }
+  code, .code { font-family: ui-monospace, Menlo, Consolas, monospace; background:#111118; border:1px solid var(--line); border-radius:6px; padding:1px 6px; }
+  .bigcode { font-size: 2rem; letter-spacing: .2em; font-weight: 800; padding: 10px 18px; display:inline-block; margin: 6px 0; }
+  .status { margin-top: 10px; font-size: .95rem; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+  .stat { background:#111118; border:1px solid var(--line); border-radius:12px; padding: 12px; }
+  .stat b { display:block; font-size: 1.6rem; }
+  .check { display:flex; gap:10px; align-items:flex-start; margin: 8px 0; color: var(--text); font-size: 1rem; }
+  .check input { margin-top: 5px; }
+  #log { white-space: pre-wrap; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85rem; background:#111118; border:1px solid var(--line); border-radius:10px; padding: 10px; max-height: 260px; overflow:auto; margin-top: 12px; display:none; }
+  a { color: #b8a6ff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Stremio → Trakt import</h1>
+  <p class="sub">A one-time copy of your Stremio library and watch history to Trakt, so Nuvio (or any app that uses Trakt) can see it. Everything runs in this browser tab: your sign-ins go only to Stremio and Trakt, and nothing is saved anywhere else.</p>
+
+  <section id="s1">
+    <h2><span class="num">1</span> Your Stremio account</h2>
+    <div id="s1-body">
+      <p class="muted">Checking for a Stremio sign-in on this site…</p>
+    </div>
+  </section>
+
+  <section id="s2" class="off">
+    <h2><span class="num">2</span> Your Trakt account</h2>
+    <p>Trakt needs a free "app" for this page to talk to it. It takes about two minutes, once:</p>
+    <ol>
+      <li>Sign in (or sign up) at <a href="https://trakt.tv" target="_blank" rel="noreferrer">trakt.tv</a>.</li>
+      <li>Open <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noreferrer">trakt.tv/oauth/applications/new</a>.</li>
+      <li>Name: <code>Marquee import</code>. Redirect uri: <code>urn:ietf:wg:oauth:2.0:oob</code>. Leave the rest as is and click <b>Save app</b>.</li>
+      <li>Copy the <b>Client ID</b> and <b>Client Secret</b> it shows into the boxes below.</li>
+    </ol>
+    <label for="cid">Client ID</label>
+    <input id="cid" type="text" autocomplete="off" spellcheck="false">
+    <label for="csec">Client Secret</label>
+    <input id="csec" type="password" autocomplete="off" spellcheck="false">
+    <button id="trakt-connect">Connect Trakt</button>
+    <div id="s2-status" class="status"></div>
+  </section>
+
+  <section id="s3" class="off">
+    <h2><span class="num">3</span> Review and import</h2>
+    <div id="s3-body"><p class="muted">Connect both accounts first.</p></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const STREMIO_API = 'https://api.strem.io/api/';
+const TRAKT = 'https://api.trakt.tv';
+const state = { authKey: null, user: null, items: [], trakt: null, plan: null };
+
+function done(sectionId) { $(sectionId).classList.add('done'); }
+function enable(sectionId) { $(sectionId).classList.remove('off'); }
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+function log(msg) { const el = $('log'); if (!el) return; el.style.display = 'block'; el.textContent += msg + '\n'; el.scrollTop = el.scrollHeight; }
+
+// ---------- Step 1: Stremio ----------
+async function stremio(method, body) {
+  const r = await fetch(STREMIO_API + method, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message || 'Stremio error');
+  return j.result;
+}
+
+function savedStremioSession() {
+  // The Marquee website keeps your Stremio sign-in in this browser (same site).
+  try {
+    const p = JSON.parse(localStorage.getItem('profile') || 'null');
+    const key = p?.auth?.key; const email = p?.auth?.user?.email;
+    if (typeof key === 'string' && key.length > 10) return { key, email };
+  } catch (e) {}
+  return null;
+}
+
+function showStremioLogin(message) {
+  $('s1-body').innerHTML = `
+    ${message ? `<p class="bad">${message}</p>` : ''}
+    <p>Sign in with your Stremio account (this goes straight to Stremio).</p>
+    <label for="se">Email</label><input id="se" type="email" autocomplete="username">
+    <label for="sp">Password</label><input id="sp" type="password" autocomplete="current-password">
+    <button id="slogin">Sign in to Stremio</button>
+    <div id="s1-status" class="status"></div>`;
+  $('slogin').onclick = async () => {
+    $('slogin').disabled = true; $('s1-status').textContent = 'Signing in…';
+    try {
+      const res = await stremio('login', { type: 'Login', email: $('se').value.trim(), password: $('sp').value, facebook: false });
+      await useStremio(res.authKey, res.user?.email);
+    } catch (e) { $('s1-status').innerHTML = `<span class="bad">${e.message}</span>`; $('slogin').disabled = false; }
+  };
+}
+
+async function useStremio(key, email) {
+  $('s1-body').innerHTML = `<p class="muted">Reading your Stremio library…</p>`;
+  const items = await stremio('datastoreGet', { authKey: key, collection: 'libraryItem', ids: [], all: true });
+  state.authKey = key; state.user = email; state.items = Array.isArray(items) ? items : [];
+  $('s1-body').innerHTML = `<p class="ok">Connected${email ? ` as <b>${email}</b>` : ''}: ${state.items.length} titles in your Stremio library and history.</p>
+    <button class="secondary" id="sother">Use a different Stremio account</button>`;
+  $('sother').onclick = () => showStremioLogin();
+  done('s1'); enable('s2');
+  const saved = JSON.parse(sessionStorage.getItem('trakt-app') || 'null');
+  if (saved) { $('cid').value = saved.id; $('csec').value = saved.secret; }
+}
+
+(async () => {
+  const s = savedStremioSession();
+  if (!s) return showStremioLogin();
+  try { await useStremio(s.key, s.email); } catch (e) { showStremioLogin('Your saved Stremio sign-in has expired. Please sign in again.'); }
+})();
+
+// ---------- Step 2: Trakt (device sign-in) ----------
+async function trakt(path, opts = {}) {
+  const headers = { 'Content-Type': 'application/json', 'trakt-api-version': '2', 'trakt-api-key': state.traktId };
+  if (state.trakt) headers.Authorization = `Bearer ${state.trakt}`;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const r = await fetch(TRAKT + path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+    if (r.status === 429) { await sleep((Number(r.headers.get('Retry-After')) || 2) * 1000 + 500); continue; }
+    if (opts.raw) return r;
+    if (!r.ok) throw new Error(`Trakt said ${r.status} on ${path}`);
+    return r.status === 204 ? null : r.json();
+  }
+  throw new Error('Trakt is busy, try again in a minute');
+}
+
+$('trakt-connect').onclick = async () => {
+  const id = $('cid').value.trim(), secret = $('csec').value.trim();
+  if (!id || !secret) { $('s2-status').innerHTML = '<span class="bad">Paste both the Client ID and the Client Secret.</span>'; return; }
+  state.traktId = id;
+  sessionStorage.setItem('trakt-app', JSON.stringify({ id, secret }));
+  $('trakt-connect').disabled = true;
+  try {
+    const code = await trakt('/oauth/device/code', { method: 'POST', body: { client_id: id } });
+    $('s2-status').innerHTML = `<p>Open <a href="${code.verification_url}" target="_blank" rel="noreferrer">${code.verification_url}</a> and enter this code:</p>
+      <div class="code bigcode">${code.user_code}</div><p class="muted">Waiting for you to approve it on Trakt…</p>`;
+    const until = Date.now() + code.expires_in * 1000;
+    while (Date.now() < until) {
+      await sleep(code.interval * 1000);
+      const r = await trakt('/oauth/device/token', { method: 'POST', raw: true, body: { code: code.device_code, client_id: id, client_secret: secret } });
+      if (r.status === 200) {
+        const tok = await r.json();
+        state.trakt = tok.access_token;
+        const me = await trakt('/users/settings');
+        $('s2-status').innerHTML = `<p class="ok">Connected to Trakt as <b>${me?.user?.username || 'you'}</b>.</p>`;
+        done('s2'); enable('s3'); buildPlan();
+        return;
+      }
+      if (r.status === 400) continue;               // still waiting
+      if (r.status === 418) throw new Error('You declined on Trakt.');
+      if (r.status === 410) throw new Error('The code expired. Click Connect Trakt again.');
+      if (r.status === 401 || r.status === 404) throw new Error('Trakt didn\'t accept the Client ID or Secret. Check them and try again.');
+    }
+    throw new Error('The code expired. Click Connect Trakt again.');
+  } catch (e) {
+    $('s2-status').innerHTML = `<span class="bad">${e.message}</span>`;
+    $('trakt-connect').disabled = false;
+  }
+};
+
+// ---------- Step 3: work out what to copy ----------
+async function inflate(b64) {
+  const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  for (const fmt of ['deflate', 'deflate-raw']) {
+    try {
+      const ds = new DecompressionStream(fmt);
+      const out = await new Response(new Blob([bin]).stream().pipeThrough(ds)).arrayBuffer();
+      return new Uint8Array(out);
+    } catch (e) {}
+  }
+  return null;
+}
+
+const metaCache = {};
+async function cinemeta(type, id) {
+  const k = `${type}/${id}`;
+  if (!metaCache[k]) metaCache[k] = fetch(`https://v3-cinemeta.strem.io/meta/${type}/${id}.json`).then((r) => r.ok ? r.json() : null).then((r) => r?.meta || null).catch(() => null);
+  return metaCache[k];
+}
+
+// Stremio stores watched episodes as "anchorVideoId:anchorLength:base64(deflate(bits))", one bit per episode
+// in the show's episode order. Returns the episode ids marked watched.
+async function watchedEpisodes(item) {
+  const w = item.state?.watched;
+  if (typeof w !== 'string' || !w) return [];
+  const parts = w.split(':');
+  if (parts.length < 3) return [];
+  const b64 = parts.pop(); const anchorLength = Number(parts.pop()); const anchorId = parts.join(':');
+  const bytes = await inflate(b64);
+  if (!bytes) return [];
+  const meta = await cinemeta('series', item._id);
+  const videos = (meta?.videos || []).filter((v) => v.id);
+  if (!videos.length) return [];
+  const ids = videos.map((v) => v.id);
+  const anchorIndex = ids.indexOf(anchorId);
+  const offset = anchorIndex >= 0 ? (anchorLength - 1) - anchorIndex : 0;
+  const out = [];
+  ids.forEach((id, i) => {
+    const bit = i + offset;
+    if (bit < 0 || bit >= bytes.length * 8) return;
+    if (bytes[bit >> 3] & (1 << (bit & 7))) out.push(id);
+  });
+  return out;
+}
+
+const ep = (videoId) => { const m = /^(tt\d+):(\d+):(\d+)$/.exec(videoId || ''); return m ? { show: m[1], season: +m[2], number: +m[3] } : null; };
+const iso = (d) => { const t = Date.parse(d); return isNaN(t) ? new Date().toISOString() : new Date(t).toISOString(); };
+
+async function buildPlan() {
+  $('s3-body').innerHTML = '<p class="muted">Sorting through your library…</p>';
+  const items = state.items.filter((x) => /^tt\d+$/.test(x._id) && (x.type === 'movie' || x.type === 'series'));
+  const plan = { watchlistMovies: [], watchlistShows: [], watchedMovies: [], watchedEpisodes: new Map(), progress: [] };
+  let n = 0;
+  for (const x of items) {
+    n++; if (n % 25 === 0) $('s3-body').innerHTML = `<p class="muted">Sorting through your library… ${n} of ${items.length}</p>`;
+    const s = x.state || {};
+    const finishedMovie = x.type === 'movie' && ((s.timesWatched || 0) > 0 || (s.flaggedWatched || 0) > 0 || (s.duration > 0 && s.timeWatched > s.duration * 0.85));
+    // Library (saved, not removed) and not yet finished -> watchlist
+    if (!x.removed && !x.temp && !finishedMovie) (x.type === 'movie' ? plan.watchlistMovies : plan.watchlistShows).push({ ids: { imdb: x._id }, title: x.name });
+    if (finishedMovie) plan.watchedMovies.push({ ids: { imdb: x._id }, title: x.name, watched_at: iso(s.lastWatched) });
+    if (x.type === 'series') {
+      const eps = await watchedEpisodes(x);
+      if (eps.length) plan.watchedEpisodes.set(x._id, { title: x.name, when: iso(s.lastWatched), eps: eps.map(ep).filter(Boolean) });
+    }
+    // Something half-watched -> Trakt "continue watching" progress
+    if (s.duration > 0 && s.timeOffset > 60000 && s.timeOffset < s.duration * 0.9) {
+      const pct = Math.round((s.timeOffset / s.duration) * 1000) / 10;
+      if (x.type === 'movie') plan.progress.push({ kind: 'movie', ids: { imdb: x._id }, title: x.name, pct });
+      else if (ep(s.video_id)) plan.progress.push({ kind: 'episode', show: x._id, title: x.name, ...ep(s.video_id), pct });
+    }
+  }
+  state.plan = plan;
+  const epCount = [...plan.watchedEpisodes.values()].reduce((a, b) => a + b.eps.length, 0);
+  $('s3-body').innerHTML = `
+    <div class="grid">
+      <div class="stat"><b>${plan.watchlistMovies.length + plan.watchlistShows.length}</b>for your watchlist</div>
+      <div class="stat"><b>${plan.watchedMovies.length}</b>movies watched</div>
+      <div class="stat"><b>${epCount}</b>episodes watched (${plan.watchedEpisodes.size} shows)</div>
+      <div class="stat"><b>${plan.progress.length}</b>in progress</div>
+    </div>
+    <label class="check"><input type="checkbox" id="c-wl" checked> Add my Stremio library to my Trakt <b>watchlist</b> (titles I haven't finished)</label>
+    <label class="check"><input type="checkbox" id="c-hist" checked> Mark everything I've <b>watched</b> as watched on Trakt</label>
+    <label class="check"><input type="checkbox" id="c-prog" checked> Copy where I <b>stopped</b> in unfinished titles (Trakt's continue watching)</label>
+    <button id="go">Import to Trakt</button>
+    <div id="log"></div>`;
+  $('go').onclick = runImport;
+}
+
+async function runImport() {
+  $('go').disabled = true;
+  const p = state.plan;
+  try {
+    const chunk = (arr, n) => { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; };
+    if ($('c-wl').checked) {
+      log('Adding to your watchlist…');
+      for (const part of chunk([...p.watchlistMovies.map((m) => ['movies', m]), ...p.watchlistShows.map((s) => ['shows', s])], 100)) {
+        const body = { movies: part.filter((x) => x[0] === 'movies').map((x) => ({ ids: x[1].ids })), shows: part.filter((x) => x[0] === 'shows').map((x) => ({ ids: x[1].ids })) };
+        const r = await trakt('/sync/watchlist', { method: 'POST', body });
+        log(`  added ${(r?.added?.movies || 0) + (r?.added?.shows || 0)}, already there ${(r?.existing?.movies || 0) + (r?.existing?.shows || 0)}`);
+        await sleep(1100);
+      }
+    }
+    if ($('c-hist').checked) {
+      log('Marking watched movies…');
+      for (const part of chunk(p.watchedMovies, 100)) {
+        const r = await trakt('/sync/history', { method: 'POST', body: { movies: part.map((m) => ({ ids: m.ids, watched_at: m.watched_at })) } });
+        log(`  ${r?.added?.movies || 0} movies`);
+        await sleep(1100);
+      }
+      log('Marking watched episodes…');
+      const shows = [...p.watchedEpisodes.entries()];
+      for (const part of chunk(shows, 20)) {
+        const body = { shows: part.map(([imdb, s]) => {
+          const seasons = {};
+          s.eps.forEach((e) => { (seasons[e.season] = seasons[e.season] || []).push({ number: e.number, watched_at: s.when }); });
+          return { ids: { imdb }, seasons: Object.entries(seasons).map(([n, eps]) => ({ number: +n, episodes: eps })) };
+        }) };
+        const r = await trakt('/sync/history', { method: 'POST', body });
+        log(`  ${r?.added?.episodes || 0} episodes`);
+        await sleep(1100);
+      }
+    }
+    if ($('c-prog').checked && p.progress.length) {
+      log('Copying where you stopped…');
+      for (const x of p.progress) {
+        const body = x.kind === 'movie'
+          ? { movie: { ids: x.ids }, progress: x.pct }
+          : { show: { ids: { imdb: x.show } }, episode: { season: x.season, number: x.number }, progress: x.pct };
+        try { await trakt('/scrobble/pause', { method: 'POST', body }); log(`  ${x.title} at ${Math.round(x.pct)}%`); }
+        catch (e) { log(`  skipped ${x.title}`); }
+        await sleep(1100);
+      }
+    }
+    log('\nDone! Open Nuvio, sign in to Trakt in its settings, and your watchlist and history will be there.');
+    $('go').textContent = 'Imported';
+  } catch (e) {
+    log(`\nStopped: ${e.message}. You can click Import again; Trakt skips anything already copied.`);
+    $('go').disabled = false;
+  }
+}
+</script>
+</main>
+</body>
+</html>
