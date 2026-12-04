@@ -987,13 +987,21 @@ private fun SettingsDetailPane(
                 null
             }
         )
-        SettingsCategory.TRACKING -> TrackingSettingsContent(
-            initialFocusRequester = if (allowDetailAutofocus) {
-                contentFocusRequesters[SettingsCategory.TRACKING]
-            } else {
-                null
+        SettingsCategory.TRACKING -> androidx.compose.foundation.layout.Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
+        ) {
+            StremioSyncCard()
+            androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                TrackingSettingsContent(
+                    initialFocusRequester = if (allowDetailAutofocus) {
+                        contentFocusRequesters[SettingsCategory.TRACKING]
+                    } else {
+                        null
+                    }
+                )
             }
-        )
+        }
         SettingsCategory.DEBUG -> DebugSettingsContent()
     }
 }
