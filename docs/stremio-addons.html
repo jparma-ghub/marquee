@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your Stremio add-on links</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f0f14; --card:#1a1a22; --line:#2a2a35; --text:#f3efe7; --muted:#a19d95; --accent:#7b5bf5; --ok:#5bd38b; --bad:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 18px 80px; }
+  h1 { font-size: 1.6rem; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; margin-bottom: 14px; }
+  label { display:block; font-size:.9rem; color: var(--muted); margin: 10px 0 4px; }
+  input { width:100%; padding: 10px 12px; border-radius: 10px; border:1px solid var(--line); background:#111118; color:var(--text); font-size:1rem; }
+  button { padding: 10px 18px; border-radius: 999px; border: 0; background: var(--accent); color: #fff; font-weight: 700; font-size: .95rem; cursor: pointer; }
+  button.small { padding: 7px 14px; font-size: .85rem; background:#2a2a35; }
+  .addon { display:flex; gap: 12px; align-items:center; }
+  .addon img { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; background:#111118; flex:none; }
+  .addon .info { flex: 1; min-width: 0; }
+  .addon .name { font-weight: 700; }
+  .addon .url { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .78rem; color: var(--muted); word-break: break-all; }
+  .tag { font-size: .72rem; padding: 2px 8px; border-radius: 999px; background:#2a2a35; color: var(--muted); margin-left: 6px; font-weight: 600; }
+  .warn { color: #f2c14e; font-size: .9rem; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  .top { display:flex; justify-content: space-between; align-items:center; gap: 12px; flex-wrap: wrap; margin: 18px 0 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Your Stremio add-on links</h1>
+  <p class="sub">Every add-on installed on your Stremio account, ready to paste into Nuvio (Settings → Addons, or Nuvio's phone app or web dashboard, which is much easier than typing on the TV). This page runs only in your browser.</p>
+  <div id="app" class="card"><p class="muted">Checking for a Stremio sign-in on this site…</p></div>
+  <div id="list"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const API = 'https://api.strem.io/api/';
+async function stremio(method, body) {
+  const r = await fetch(API + method, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message || 'Stremio error');
+  return j.result;
+}
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// Add-ons that come with every Stremio (and Nuvio) install; no need to copy these.
+const BUILT_IN = /(v3-cinemeta\.strem\.io|v3-channels\.strem\.io|watchhub\.strem\.io|opensubtitles(-v3)?\.strem\.io|caching\.stremio\.net\/publicdomainmovies|local\.strem\.io)/;
+const PRIVATE = /(realdebrid|alldebrid|premiumize|debridlink|torbox|offcloud|easydebrid|apikey|api_key|token|[A-Za-z0-9]{32,})/i;
+
+function copy(text, btn) {
+  navigator.clipboard.writeText(text).then(() => { const t = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => (btn.textContent = t), 1500); });
+}
+
+async function show(key, email) {
+  $('app').innerHTML = '<p class="muted">Loading your add-ons…</p>';
+  const res = await stremio('addonCollectionGet', { authKey: key, update: true });
+  const addons = (res.addons || []).filter((a) => a.transportUrl);
+  const mine = addons.filter((a) => !BUILT_IN.test(a.transportUrl));
+  const builtIn = addons.filter((a) => BUILT_IN.test(a.transportUrl));
+  $('app').innerHTML = `<p class="ok">Signed in${email ? ` as <b>${esc(email)}</b>` : ''}: ${mine.length} add-ons to move${builtIn.length ? ` (plus ${builtIn.length} built-in ones Nuvio already has)` : ''}.</p>
+    <p class="warn">Links marked “private” contain your debrid key. Don't share them with anyone.</p>`;
+  const row = (a) => `
+    <div class="card addon">
+      ${a.manifest?.logo ? `<img src="${esc(a.manifest.logo)}" alt="" onerror="this.style.visibility='hidden'">` : '<img alt="">'}
+      <div class="info">
+        <div class="name">${esc(a.manifest?.name || 'Add-on')}${PRIVATE.test(a.transportUrl) ? '<span class="tag">private</span>' : ''}</div>
+        <div class="url">${esc(a.transportUrl)}</div>
+      </div>
+      <button class="small" data-url="${esc(a.transportUrl)}">Copy</button>
+    </div>`;
+  $('list').innerHTML = `
+    <div class="top"><b>Add these to Nuvio, in this order</b><button id="all">Copy all links</button></div>
+    ${mine.map(row).join('')}
+    ${builtIn.length ? `<div class="top"><span class="muted">Built in, nothing to do</span></div>${builtIn.map(row).join('')}` : ''}`;
+  document.querySelectorAll('button[data-url]').forEach((b) => b.onclick = () => copy(b.dataset.url, b));
+  $('all').onclick = () => copy(mine.map((a) => a.transportUrl).join('\n'), $('all'));
+}
+
+function login(msg) {
+  $('app').innerHTML = `${msg ? `<p class="bad">${esc(msg)}</p>` : ''}
+    <p>Sign in with your Stremio account (this goes straight to Stremio).</p>
+    <label for="e">Email</label><input id="e" type="email" autocomplete="username">
+    <label for="p">Password</label><input id="p" type="password" autocomplete="current-password">
+    <p><button id="go">Show my add-ons</button></p><div id="st"></div>`;
+  $('go').onclick = async () => {
+    $('go').disabled = true; $('st').textContent = 'Signing in…';
+    try { const r = await stremio('login', { type: 'Login', email: $('e').value.trim(), password: $('p').value, facebook: false }); await show(r.authKey, r.user?.email); }
+    catch (e) { $('st').innerHTML = `<span class="bad">${esc(e.message)}</span>`; $('go').disabled = false; }
+  };
+}
+
+(async () => {
+  let saved = null;
+  try { const p = JSON.parse(localStorage.getItem('profile') || 'null'); if (p?.auth?.key) saved = { key: p.auth.key, email: p.auth.user?.email }; } catch (e) {}
+  if (!saved) return login();
+  try { await show(saved.key, saved.email); } catch (e) { login('Your saved Stremio sign-in has expired. Please sign in again.'); }
+})();
+</script>
+</body>
+</html>
