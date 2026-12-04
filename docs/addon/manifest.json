@@ -2746,17 +2746,35 @@
   {
    "type": "series",
    "id": "uk-comedy",
-   "name": "British comedy"
+   "name": "British comedy",
+   "extra": [
+    {
+     "name": "skip",
+     "isRequired": false
+    }
+   ]
   },
   {
    "type": "series",
    "id": "uk-drama",
-   "name": "British drama"
+   "name": "British drama",
+   "extra": [
+    {
+     "name": "skip",
+     "isRequired": false
+    }
+   ]
   },
   {
    "type": "series",
    "id": "uk-miniseries",
-   "name": "British miniseries"
+   "name": "British miniseries",
+   "extra": [
+    {
+     "name": "skip",
+     "isRequired": false
+    }
+   ]
   },
   {
    "type": "series",
