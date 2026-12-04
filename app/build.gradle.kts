@@ -140,7 +140,7 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = (System.getenv("MARQUEE_VERSION_CODE") ?: "1084").toInt()
-        versionName = "1.2.0-beta.5-marquee" + (System.getenv("MARQUEE_VERSION_CODE")?.let { ".$it" } ?: "")
+        versionName = System.getenv("MARQUEE_VERSION_NAME") ?: "1.3.0"
 
         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
         buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "")}\"")
@@ -180,8 +180,8 @@ android {
         buildConfigField("String", "SENTRY_DSN", buildConfigString(sentryDsn))
 
         // In-app updater (GitHub Releases)
-        buildConfigField("String", "GITHUB_OWNER", "\"NuvioMedia\"")
-        buildConfigField("String", "GITHUB_REPO", "\"NuvioTV\"")
+        buildConfigField("String", "GITHUB_OWNER", "\"jparma-ghub\"")
+        buildConfigField("String", "GITHUB_REPO", "\"marquee\"")
     }
 
     flavorDimensions += "distribution"
@@ -189,7 +189,7 @@ android {
         create("full") {
             dimension = "distribution"
             buildConfigField("boolean", "FEATURE_PLUGINS_ENABLED", "true")
-            buildConfigField("boolean", "FEATURE_IN_APP_UPDATES_ENABLED", "false")
+            buildConfigField("boolean", "FEATURE_IN_APP_UPDATES_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_IN_APP_TRAILERS_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_EXTERNAL_TRAILERS_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_EXTERNAL_PLAYBACK_KEEP_ALIVE_ENABLED", "true")

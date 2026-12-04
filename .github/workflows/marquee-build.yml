@@ -28,12 +28,19 @@ jobs:
       - name: Prepare keys
         env:
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
           MARQUEE_KEYSTORE: ${{ secrets.MARQUEE_KEYSTORE }}
           MARQUEE_KEY_PASSWORD: ${{ secrets.MARQUEE_KEY_PASSWORD }}
         run: |
-          echo "TMDB_API_KEY=$TMDB_KEY" > local.properties
+          {
+            echo "TMDB_API_KEY=$TMDB_KEY"
+            echo "TRAKT_CLIENT_ID=$TRAKT_CLIENT_ID"
+            echo "TRAKT_CLIENT_SECRET=$TRAKT_CLIENT_SECRET"
+          } > local.properties
           touch local.dev.properties
           echo "MARQUEE_VERSION_CODE=$((2000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "MARQUEE_VERSION_NAME=1.3.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
           if [ -n "$MARQUEE_KEYSTORE" ]; then
             echo "$MARQUEE_KEYSTORE" | base64 -d > "$RUNNER_TEMP/marquee.jks"
             {
@@ -54,15 +61,30 @@ jobs:
       - name: Build APK
         run: ./gradlew :app:assembleFullRelease --stacktrace
 
-      - name: Publish to release
+      - name: Publish releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           d=app/build/outputs/apk/full/release
           ls -la $d
-          mkdir out
+          mkdir out ver
+          # Fixed names for the Downloader link (jparma-ghub.github.io/marquee/n)
           cp $d/*universal*.apk out/Marquee-Nuvio.apk
-          cp $d/*armeabi-v7a*.apk out/Marquee-Nuvio-arm32.apk || true
-          cp $d/*arm64-v8a*.apk out/Marquee-Nuvio-arm64.apk || true
-          gh release view nuvio-latest >/dev/null 2>&1 || gh release create nuvio-latest --target nuvio-tv --title "Marquee (Nuvio fork)" --notes "Latest build of the Marquee fork of NuvioTV (GPL-3.0). Source: nuvio-tv branch."
+          cp $d/*armeabi-v7a*.apk out/Marquee-Nuvio-arm32.apk
+          cp $d/*arm64-v8a*.apk out/Marquee-Nuvio-arm64.apk
+          # ABI names so the in-app updater picks the right one for the TV
+          cp $d/*universal*.apk ver/Marquee-universal.apk
+          cp $d/*armeabi-v7a*.apk ver/Marquee-armeabi-v7a.apk
+          cp $d/*arm64-v8a*.apk ver/Marquee-arm64-v8a.apk
+
+          gh release view nuvio-latest >/dev/null 2>&1 || gh release create nuvio-latest --target nuvio-tv --prerelease --title "Marquee download link" --notes "Fixed download for the TV. Source: nuvio-tv branch (fork of NuvioTV, GPL-3.0)."
+          gh release edit nuvio-latest --prerelease
           gh release upload nuvio-latest out/*.apk --clobber
+
+          tag="v$MARQUEE_VERSION_NAME"
+          notes="$(git log -1 --pretty=%s)"
+          gh release create "$tag" ver/*.apk --target "$GITHUB_SHA" --latest --title "Marquee $MARQUEE_VERSION_NAME" --notes "$notes"
+
+          # Keep only the 3 newest versioned releases
+          gh release list --limit 100 --json tagName,createdAt --jq '[.[] | select(.tagName|startswith("v1."))] | sort_by(.createdAt) | reverse | .[3:] | .[].tagName' \
+            | while read -r t; do gh release delete "$t" --yes --cleanup-tag; done
