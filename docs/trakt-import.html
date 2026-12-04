@@ -55,12 +55,12 @@
     <ol>
       <li>Sign in (or sign up) at <a href="https://trakt.tv" target="_blank" rel="noreferrer">trakt.tv</a>.</li>
       <li>Open <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noreferrer">trakt.tv/oauth/applications/new</a>.</li>
-      <li>Name: <code>Marquee import</code>. Redirect uri: <code>urn:ietf:wg:oauth:2.0:oob</code>. Leave the rest as is and click <b>Save app</b>.</li>
-      <li>Copy the <b>Client ID</b> and <b>Client Secret</b> it shows into the boxes below.</li>
+      <li>Name: <code>Marquee import</code>. In <b>Redirect uri</b>, put this page's address:<br><code>https://jparma-ghub.github.io/marquee/trakt-import.html</code><br>(already made the app? Open it on Trakt, click Edit, and put that address in Redirect uri.) Click <b>Save app</b>.</li>
+      <li>Copy the <b>Client ID</b> into the box below. If Trakt also showed a <b>Client Secret</b>, paste it too; if it says it uses PKCE and has no secret, leave that box empty.</li>
     </ol>
     <label for="cid">Client ID</label>
     <input id="cid" type="text" autocomplete="off" spellcheck="false">
-    <label for="csec">Client Secret</label>
+    <label for="csec">Client Secret (leave empty if Trakt didn't give you one)</label>
     <input id="csec" type="password" autocomplete="off" spellcheck="false">
     <button id="trakt-connect">Connect Trakt</button>
     <div id="s2-status" class="status"></div>
@@ -122,6 +122,7 @@ async function useStremio(key, email) {
   $('s1-body').innerHTML = `<p class="muted">Reading your Stremio library…</p>`;
   const items = await stremio('datastoreGet', { authKey: key, collection: 'libraryItem', ids: [], all: true });
   state.authKey = key; state.user = email; state.items = Array.isArray(items) ? items : [];
+  sessionStorage.setItem('stremio-session', JSON.stringify({ key, email }));
   $('s1-body').innerHTML = `<p class="ok">Connected${email ? ` as <b>${email}</b>` : ''}: ${state.items.length} titles in your Stremio library and history.</p>
     <button class="secondary" id="sother">Use a different Stremio account</button>`;
   $('sother').onclick = () => showStremioLogin();
@@ -131,9 +132,12 @@ async function useStremio(key, email) {
 }
 
 (async () => {
-  const s = savedStremioSession();
-  if (!s) return showStremioLogin();
-  try { await useStremio(s.key, s.email); } catch (e) { showStremioLogin('Your saved Stremio sign-in has expired. Please sign in again.'); }
+  // Coming back from Trakt: reuse the Stremio connection from before you left.
+  const back = JSON.parse(sessionStorage.getItem('stremio-session') || 'null');
+  const s = back || savedStremioSession();
+  if (!s) { showStremioLogin(); return; }
+  try { await useStremio(s.key, s.email); } catch (e) { showStremioLogin('Your saved Stremio sign-in has expired. Please sign in again.'); return; }
+  await finishPkce();
 })();
 
 // ---------- Step 2: Trakt (device sign-in) ----------
@@ -150,9 +154,45 @@ async function trakt(path, opts = {}) {
   throw new Error('Trakt is busy, try again in a minute');
 }
 
+// ---- Trakt sign-in without a secret (PKCE): go to Trakt, approve, come back here ----
+const PAGE = location.origin + location.pathname;
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function startPkce(id) {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const st = b64url(crypto.getRandomValues(new Uint8Array(12)));
+  sessionStorage.setItem('trakt-pkce', JSON.stringify({ id, verifier, state: st }));
+  location.href = `https://trakt.tv/oauth/authorize?response_type=code&client_id=${encodeURIComponent(id)}&redirect_uri=${encodeURIComponent(PAGE)}&state=${st}&code_challenge=${challenge}&code_challenge_method=S256`;
+}
+async function finishPkce() {
+  const q = new URLSearchParams(location.search);
+  if (!q.get('code') && !q.get('error')) return false;
+  const saved = JSON.parse(sessionStorage.getItem('trakt-pkce') || 'null');
+  history.replaceState(null, '', PAGE);
+  enable('s2');
+  if (q.get('error')) { $('s2-status').innerHTML = '<span class="bad">Trakt sign-in was cancelled. Click Connect Trakt to try again.</span>'; return true; }
+  if (!saved || saved.state !== q.get('state')) { $('s2-status').innerHTML = '<span class="bad">That sign-in link is out of date. Click Connect Trakt again.</span>'; return true; }
+  state.traktId = saved.id; $('cid').value = saved.id;
+  $('s2-status').innerHTML = '<p class="muted">Finishing Trakt sign-in…</p>';
+  try {
+    const r = await fetch(TRAKT + '/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/json', 'trakt-api-version': '2', 'trakt-api-key': saved.id },
+      body: JSON.stringify({ code: q.get('code'), client_id: saved.id, redirect_uri: PAGE, grant_type: 'authorization_code', code_verifier: saved.verifier }) });
+    if (!r.ok) throw new Error(`Trakt didn't accept the sign-in (${r.status}). Check that the Redirect uri on your Trakt app is exactly ${PAGE}, then try again.`);
+    const tok = await r.json();
+    state.trakt = tok.access_token;
+    sessionStorage.removeItem('trakt-pkce');
+    const me = await trakt('/users/settings');
+    $('s2-status').innerHTML = `<p class="ok">Connected to Trakt as <b>${me?.user?.username || 'you'}</b>.</p>`;
+    done('s2'); enable('s3'); buildPlan();
+  } catch (e) { $('s2-status').innerHTML = `<span class="bad">${e.message}</span>`; }
+  return true;
+}
+
 $('trakt-connect').onclick = async () => {
   const id = $('cid').value.trim(), secret = $('csec').value.trim();
-  if (!id || !secret) { $('s2-status').innerHTML = '<span class="bad">Paste both the Client ID and the Client Secret.</span>'; return; }
+  if (!id) { $('s2-status').innerHTML = '<span class="bad">Paste the Client ID first.</span>'; return; }
+  sessionStorage.setItem('trakt-app', JSON.stringify({ id, secret }));
+  if (!secret) return startPkce(id);
   state.traktId = id;
   sessionStorage.setItem('trakt-app', JSON.stringify({ id, secret }));
   $('trakt-connect').disabled = true;
