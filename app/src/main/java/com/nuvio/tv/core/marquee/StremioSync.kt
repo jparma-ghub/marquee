@@ -192,6 +192,9 @@ class StremioSync @Inject constructor(
         val localProgress = watchProgressRepository.allProgress.first()
             .associateBy { progressKey(it.contentId, it.videoId) }
 
+        // Version 2 rewrites watched rows imported by version 1, which got today's date
+        // instead of the date they were watched in Stremio (that scrambled Continue watching).
+        val rewrite = prefs.getInt(KEY_IMPORT_VERSION, 0) < IMPORT_VERSION
         val toSave = mutableListOf<WatchProgress>()
         val toComplete = mutableListOf<WatchProgress>()
         var inLibrary = 0
@@ -266,14 +269,14 @@ class StremioSync @Inject constructor(
             // Watched movies
             if (type == "movie" && (st.optInt("timesWatched") > 0 || st.optInt("flaggedWatched") > 0)) {
                 val local = localProgress[progressKey(id, id)]
-                if (local == null || !local.isCompleted()) {
+                if (rewrite || local == null || !local.isCompleted()) {
                     toComplete += completedRow(id, type, item, id, null, null, lastWatched)
                 }
             }
 
             // Watched episodes (Stremio keeps them as a compressed bitfield)
             val watched = st.optString("watched")
-            if (type == "series" && watched.isNotBlank() && prefs.getString("w_$id", null) != watched) {
+            if (type == "series" && watched.isNotBlank() && (rewrite || prefs.getString("w_$id", null) != watched)) {
                 val order = videoIds(id)
                 if (order.isNotEmpty()) {
                     val done = decodeWatched(watched, order)
@@ -281,7 +284,7 @@ class StremioSync @Inject constructor(
                     for (vid in done) {
                         val (s, e) = seasonEpisode(vid)
                         if (s == null || e == null) continue
-                        if (localEp[s to e]?.isCompleted() == true) continue
+                        if (!rewrite && localEp[s to e]?.isCompleted() == true) continue
                         toComplete += completedRow(id, type, item, vid, s, e, lastWatched)
                     }
                     prefs.edit().putString("w_$id", watched).apply()
@@ -291,10 +294,11 @@ class StremioSync @Inject constructor(
 
         if (toSave.isNotEmpty()) watchProgressRepository.saveProgressBatch(toSave, syncRemote = false)
         if (toComplete.isNotEmpty()) {
-            watchProgressRepository.markAsCompletedBatch(toComplete)
+            // Saved directly (not markAsCompleted) so each row keeps the date it was watched in Stremio.
+            watchProgressRepository.saveProgressBatch(toComplete, syncRemote = false)
             toComplete.forEach { synced[progressKey(it.contentId, it.videoId)] = "done" }
         }
-        prefs.edit().putStringSet(KEY_LIB_IDS, knownInLibrary).apply()
+        prefs.edit().putStringSet(KEY_LIB_IDS, knownInLibrary).putInt(KEY_IMPORT_VERSION, IMPORT_VERSION).apply()
         lastLibraryIds = libraryPreferences.getAllItems().map { it.id }.toSet()
 
         val inProgress = items.let { arr ->
@@ -509,6 +513,8 @@ class StremioSync @Inject constructor(
         private const val KEY_LAST_SYNC = "lastSync"
         private const val KEY_PUSH_CURSOR = "pushCursor"
         private const val KEY_LIB_IDS = "libraryIds"
+        private const val KEY_IMPORT_VERSION = "importVersion"
+        private const val IMPORT_VERSION = 2
         private const val PULL_EVERY_MS = 20 * 60 * 1000L
 
         private val BUILT_IN = listOf(
