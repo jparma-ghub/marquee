@@ -244,7 +244,7 @@ if (TMDB_KEY) {
   await tmdbCatalog('new-movies', 'New movies', 'movie', `discover/movie?watch_region=CA&with_watch_monetization_types=flatrate|rent|buy&with_release_type=4|5&release_date.gte=${ago(6)}&release_date.lte=${new Date().toISOString().slice(0, 10)}&sort_by=popularity.desc&vote_count.gte=15`, 3);
   await tmdbCatalog('new-shows', 'New series', 'series', `discover/tv?watch_region=CA&with_watch_monetization_types=flatrate&first_air_date.gte=${ago(12)}&sort_by=popularity.desc&vote_count.gte=10`, 3);
   // British TV
-  await tmdbCatalog('uk-comedy', 'British comedy', 'series', 'discover/tv?with_origin_country=GB&with_genres=35&without_genres=10762,10764&sort_by=popularity.desc&vote_count.gte=30', 3);
+  await tmdbCatalog('uk-comedy', 'British comedy', 'series', 'discover/tv?with_origin_country=GB&with_genres=35&without_genres=10762,10764,16&sort_by=popularity.desc&vote_count.gte=30', 3);
   await tmdbCatalog('uk-drama', 'British drama', 'series', 'discover/tv?with_origin_country=GB&with_genres=18&without_genres=10766,10764,10762&sort_by=popularity.desc&vote_count.gte=30', 3);
   await tmdbCatalog('uk-miniseries', 'British miniseries', 'series', 'discover/tv?with_origin_country=GB&with_type=2&sort_by=popularity.desc&vote_count.gte=15', 3);
   await tmdbCatalog('uk-talk', 'British talk shows', 'series', 'discover/tv?with_origin_country=GB&with_genres=10767&sort_by=popularity.desc', 3);
