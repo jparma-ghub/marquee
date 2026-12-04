@@ -222,13 +222,16 @@ async function toImdb(items, mt) {
   }
   return out;
 }
-async function tmdbCatalog(id, name, type, p, pages, filter) {
+async function tmdbCatalog(id, name, type, p, pages, filter, max = 60) {
   try {
     const mt = type === 'series' ? 'tv' : 'movie';
     let items = await tmdbPages(p, pages); if (filter) items = items.filter(filter);
-    files[`catalog/${type}/${id}.json`] = await toImdb(items.slice(0, 60), mt);
-    catalogs.push({ type, id, name });
-    console.log('built', id, files[`catalog/${type}/${id}.json`].length);
+    const seen = new Set(); items = items.filter(x => !seen.has(x.id) && seen.add(x.id));
+    const metas = await toImdb(items.slice(0, max), mt);
+    // Long lists come in pages of 100 (Stremio loads the next page as you scroll).
+    for (let i = 0; i < metas.length; i += 100) files[i === 0 ? `catalog/${type}/${id}.json` : `catalog/${type}/${id}/skip=${i}.json`] = metas.slice(i, i + 100);
+    catalogs.push(metas.length > 100 ? { type, id, name, extra: [{ name: 'skip', isRequired: false }] } : { type, id, name });
+    console.log('built', id, metas.length);
   } catch (e) { console.warn('skipped', id, e.message); keepOld(type, id); }
 }
 
@@ -243,11 +246,12 @@ if (TMDB_KEY) {
   // Home page "New movies" / "New series": recent releases people are watching, newest popular first.
   await tmdbCatalog('new-movies', 'New movies', 'movie', `discover/movie?watch_region=CA&with_watch_monetization_types=flatrate|rent|buy&with_release_type=4|5&release_date.gte=${ago(6)}&release_date.lte=${new Date().toISOString().slice(0, 10)}&sort_by=popularity.desc&vote_count.gte=15`, 3);
   await tmdbCatalog('new-shows', 'New series', 'series', `discover/tv?watch_region=CA&with_watch_monetization_types=flatrate&first_air_date.gte=${ago(12)}&sort_by=popularity.desc&vote_count.gte=10`, 3);
-  // British TV
-  await tmdbCatalog('uk-comedy', 'British comedy', 'series', 'discover/tv?with_origin_country=GB&with_genres=35&without_genres=10762,10764,16&sort_by=popularity.desc&vote_count.gte=30', 3);
-  await tmdbCatalog('uk-drama', 'British drama', 'series', 'discover/tv?with_origin_country=GB&with_genres=18&without_genres=10766,10764,10762&sort_by=popularity.desc&vote_count.gte=30', 3);
-  await tmdbCatalog('uk-miniseries', 'British miniseries', 'series', 'discover/tv?with_origin_country=GB&with_type=2&sort_by=popularity.desc&vote_count.gte=15', 3);
-  await tmdbCatalog('uk-talk', 'British talk shows', 'series', 'discover/tv?with_origin_country=GB&with_genres=10767&sort_by=popularity.desc', 3);
+  // British TV: the well-rated ones (7+ on TMDB with enough votes), most popular first, up to 250 each.
+  const ukGood = 'with_origin_country=GB&vote_average.gte=7&vote_count.gte=40&sort_by=popularity.desc';
+  await tmdbCatalog('uk-comedy', 'British comedy', 'series', `discover/tv?${ukGood}&with_genres=35&without_genres=10762,10764,16`, 13, null, 250);
+  await tmdbCatalog('uk-drama', 'British drama', 'series', `discover/tv?${ukGood}&with_genres=18&without_genres=10766,10764,10762`, 13, null, 250);
+  await tmdbCatalog('uk-miniseries', 'British miniseries', 'series', `discover/tv?${ukGood.replace('vote_count.gte=40', 'vote_count.gte=20')}&with_type=2`, 13, null, 250);
+  await tmdbCatalog('uk-talk', 'British talk shows', 'series', 'discover/tv?with_origin_country=GB&with_genres=10767&vote_count.gte=5&sort_by=popularity.desc', 8, null, 150);
 
   // One "On streaming" list per type, with the service as a filter (instead of 12 separate lists).
   // The filter is required, so these stay off the Home page and live in Discover.
