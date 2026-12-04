@@ -11,6 +11,11 @@ on:
 permissions:
   contents: write
 
+# One rebuild at a time, so two runs never fight over the same files.
+concurrency:
+  group: collections
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,4 +35,4 @@ jobs:
           git config user.name "Marquee bot"
           git config user.email "actions@users.noreply.github.com"
           git add docs/addon
-          git diff --cached --quiet || (git commit -m "Update Marquee Collections" && git pull --rebase origin main && git push)
+          git diff --cached --quiet || (git commit -m "Update Marquee Collections" && git pull --rebase -X theirs origin main && git push)
