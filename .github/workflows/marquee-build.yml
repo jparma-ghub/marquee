@@ -37,6 +37,10 @@ jobs:
             echo "TMDB_API_KEY=$TMDB_KEY"
             echo "TRAKT_CLIENT_ID=$TRAKT_CLIENT_ID"
             echo "TRAKT_CLIENT_SECRET=$TRAKT_CLIENT_SECRET"
+            echo "DOVI_NATIVE_ENABLED=true"
+            echo "DOVI_EXTRACTOR_HOOK_READY=true"
+            echo "DOVI_ENABLE_REAL_LINK=true"
+            echo "DOVI_LIBDOVI_PREBUILT_ROOT=DV7/libdovi"
           } > local.properties
           touch local.dev.properties
           echo "MARQUEE_VERSION_CODE=$((2000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
