@@ -92,3 +92,21 @@ end $$;
 -- Let signed-in users reach the tables (row level security above still limits them to their own rows).
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on public.settings, public.profiles, public.addons, public.library, public.home_rows to authenticated;
+
+-- Keep the free project awake: the "Keep Supabase awake" GitHub job calls this every day.
+-- It reads a table inside the database (that counts as activity) and only ever answers
+-- 'awake', so the public key still can't see anyone's data. Don't give the anon role
+-- access to the tables themselves, even if Supabase suggests it.
+create or replace function public.keepalive()
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform 1 from public.settings limit 1;
+  return 'awake';
+end;
+$$;
+revoke all on function public.keepalive() from public;
+grant execute on function public.keepalive() to anon;
