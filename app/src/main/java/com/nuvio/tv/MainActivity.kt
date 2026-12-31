@@ -1095,6 +1095,9 @@ open class MainActivity : ComponentActivity() {
 
                     val view = LocalView.current
                     LaunchedEffect(currentRoute) {
+                        marqueeOnPlayer = currentRoute?.startsWith("player/") == true
+                    }
+                    LaunchedEffect(currentRoute) {
                         val holder = PerformanceMetricsState.getHolderForHierarchy(view)
                         if (currentRoute != null) {
                             holder.state?.putState("Screen", currentRoute)
@@ -1438,7 +1441,31 @@ open class MainActivity : ComponentActivity() {
         ambientIdleController.onInteraction()
     }
 
+    // Marquee fork: play the TV's own navigation and click sounds (Compose doesn't on its own).
+    // AudioManager skips them when "System sounds" is off in the TV settings.
+    @Volatile private var marqueeOnPlayer = false
+    private var marqueeLastSound = 0L
+    private val marqueeAudio by lazy { getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
+
+    private fun marqueePlayNavSound(event: KeyEvent) {
+        if (event.action != KeyEvent.ACTION_DOWN || marqueeOnPlayer) return
+        val fx = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> android.media.AudioManager.FX_FOCUS_NAVIGATION_UP
+            KeyEvent.KEYCODE_DPAD_DOWN -> android.media.AudioManager.FX_FOCUS_NAVIGATION_DOWN
+            KeyEvent.KEYCODE_DPAD_LEFT -> android.media.AudioManager.FX_FOCUS_NAVIGATION_LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> android.media.AudioManager.FX_FOCUS_NAVIGATION_RIGHT
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
+                if (event.repeatCount == 0) android.media.AudioManager.FX_KEY_CLICK else return
+            else -> return
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - marqueeLastSound < 60) return
+        marqueeLastSound = now
+        runCatching { marqueeAudio.playSoundEffect(fx) }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        marqueePlayNavSound(event)
         if (ambientIdleController.consumeKeyEvent(event)) return true
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (longPressBackHeld.value) {
